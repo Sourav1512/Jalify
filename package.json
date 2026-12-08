@@ -1,0 +1,17 @@
+{
+  "name": "jalify",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Jalify — Internship Recruitment & Online Aptitude Assessment Platform (MERN Stack)",
+  "scripts": {
+    "install:all": "npm --prefix server install && npm --prefix client install",
+    "dev:server": "npm --prefix server run dev",
+    "dev:client": "npm --prefix client run dev",
+    "build:client": "npm --prefix client run build",
+    "seed": "npm --prefix server run seed",
+    "bootstrap:admin": "npm --prefix server run bootstrap:admin",
+    "test:server": "npm --prefix server test",
+    "test:client": "npm --prefix client test",
+    "test": "npm --prefix server test && npm --prefix client test"
+  }
+}

@@ -1,0 +1,27 @@
+# Dependencies
+node_modules/
+client/node_modules/
+server/node_modules/
+
+# Environment variables
+.env
+server/.env
+client/.env
+*.env.local
+
+# Build outputs
+client/dist/
+server/dist/
+coverage/
+
+# Uploaded private candidate files & logs
+server/storage/uploads/*
+!server/storage/uploads/.gitkeep
+logs/
+*.log
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
