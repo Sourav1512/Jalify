@@ -27,9 +27,9 @@ Jalify is a full-stack MERN (MongoDB, Express, React, Node.js) internship recrui
 
 ### Razorpay Payment Gateway (Test Mode Ready)
 - Server-side ₹29 order creation (`POST /api/payments/create-order`)
-- Cryptographic HMAC-SHA256 checkout signature verification (`POST /api/payments/verify`)
-- Idempotent webhook handler (`POST /api/payments/webhook`) with `x-razorpay-signature` and duplicate event protection
-- Built-in Razorpay Test-Mode Simulator when API keys are unconfigured (never unlocks assessments without server-side signature verification)
+- Cryptographic HMAC-SHA256 signature verification plus a server-side Razorpay payment status, amount, currency, and order check
+- Idempotent webhook handler (`POST /api/payments/webhook`) with a separate `RAZORPAY_WEBHOOK_SECRET` and duplicate event protection
+- Optional development/test simulator, enabled only with `PAYMENT_SIMULATOR_ENABLED=true`; simulator outcomes are never treated as payments and never unlock assessments
 
 ### Online Aptitude Assessment Engine
 - 40 MCQs across 4 sections (Quantitative Aptitude, Logical Reasoning, Verbal Ability, Analytical Reasoning — 10 each)
@@ -100,8 +100,16 @@ Copy `.env.example` to `server/.env` and fill in your credentials:
 - `JWT_SECRET`: Long random string (32+ chars)
 - `CLIENT_URL` / `API_BASE_URL`: Frontend & Backend URLs (`http://localhost:5173` and `http://localhost:5000` locally)
 - `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`: Razorpay Test Mode keys (`rzp_test_...`)
+- `PAYMENT_SIMULATOR_ENABLED`: Keep `false` when using Razorpay. Set `true` only for local development/test without gateway credentials.
 - `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_USER`, `EMAIL_PASSWORD`: SMTP credentials (uses safe JSON fallback in dev when unconfigured)
 - `ADMIN_BOOTSTRAP_NAME`, `ADMIN_BOOTSTRAP_EMAIL`, `ADMIN_BOOTSTRAP_PASSWORD`: Used only by the admin bootstrap script
+
+### Razorpay Test-Mode Setup
+1. In the Razorpay Dashboard, enable Test Mode and create an API key pair. Put the `rzp_test_...` Key ID and its Key Secret in `server/.env`.
+2. Keep `PAYMENT_SIMULATOR_ENABLED=false` when using the Razorpay test gateway. Never put the Key Secret in Vite/client variables.
+3. Configure a webhook in the Dashboard for `payment.created`, `payment.authorized`, `payment.captured`, `payment.failed`, and `order.paid`. Set its signing secret separately as `RAZORPAY_WEBHOOK_SECRET`.
+4. Point the webhook to `https://<public-api-host>/api/payments/webhook`; local testing requires a secure public tunnel to port 5000. Use the same webhook secret in both Dashboard and server configuration.
+5. To test the UI without contacting Razorpay, remove the gateway credentials and explicitly set `PAYMENT_SIMULATOR_ENABLED=true` only in development/test. Simulated outcomes are stored as `simulated` or `failed`, never as paid, and do not unlock an assessment.
 
 ### 4. Seed Initial Data & Create First Admin Account
 ```bash

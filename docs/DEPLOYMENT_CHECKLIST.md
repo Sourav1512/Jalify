@@ -14,8 +14,11 @@ Review and complete every item below before moving from Test/Staging to Producti
 
 ## 3. Razorpay Configuration
 - [ ] Switch from `rzp_test_...` keys to live `rzp_live_...` keys only after end-to-end verification in Razorpay Test Mode.
-- [ ] Configure the Razorpay Dashboard Webhook URL to `https://<api-domain>/api/payments/webhook` and subscribe to `payment.captured`, `order.paid`, and `payment.failed`.
-- [ ] Set `RAZORPAY_WEBHOOK_SECRET` to match the Razorpay webhook secret.
+- [ ] Set valid `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET`; the server refuses to start in production without them.
+- [ ] Set `PAYMENT_SIMULATOR_ENABLED=false`; the server refuses to start in production if it is enabled.
+- [ ] Configure the Razorpay Dashboard Webhook URL to `https://<api-domain>/api/payments/webhook` and subscribe to `payment.created`, `payment.authorized`, `payment.captured`, `payment.failed`, and `order.paid`.
+- [ ] Set a separate `RAZORPAY_WEBHOOK_SECRET` matching the webhook secret configured in the Razorpay Dashboard.
+- [ ] Before enabling the new unique active-order index, resolve any existing duplicate `created` payment records for the same application; no data backfill is required for otherwise valid payment records.
 
 ## 4. Email & Private Document Storage
 - [ ] Configure real SMTP credentials (`EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_USER`, `EMAIL_PASSWORD`) and verify SPF/DKIM/DMARC records.

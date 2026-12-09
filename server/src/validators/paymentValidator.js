@@ -14,3 +14,8 @@ export const paymentFailureSchema = z.object({
   razorpayOrderId: z.string().trim().min(1, 'Order ID is required'),
   reason: z.string().trim().max(500).optional(),
 });
+
+export const simulatedPaymentSchema = z.object({
+  razorpayOrderId: z.string().trim().min(1, 'Order ID is required'),
+  outcome: z.enum(['success', 'failure']),
+});

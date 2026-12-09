@@ -1,9 +1,10 @@
 import { connectDatabase, disconnectDatabase } from './config/db.js';
-import { env } from './config/env.js';
+import { env, validatePaymentConfiguration } from './config/env.js';
 import { createApp } from './app.js';
 import { ensureInitialSeedData } from './jobs/seedData.js';
 
 async function startServer() {
+  validatePaymentConfiguration();
   await connectDatabase();
   await ensureInitialSeedData();
 

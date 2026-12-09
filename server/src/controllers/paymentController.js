@@ -1,10 +1,8 @@
-import crypto from 'node:crypto';
 import Payment from '../models/Payment.js';
-import { isRazorpayConfigured } from '../config/env.js';
 import { AppError, asyncHandler, sendSuccess } from '../utils/errors.js';
 import {
   createPaymentOrder,
-  generateTestSimulationSignature,
+  recordSimulatedPayment,
   processRazorpayWebhook,
   recordPaymentFailure,
   verifyCheckoutPayment,
@@ -33,13 +31,16 @@ export const verifyPayment = asyncHandler(async (req, res) => {
   });
 
   return sendSuccess(res, {
-    message: result.idempotent
-      ? 'Payment was already verified.'
-      : 'Payment verified and aptitude assessment unlocked.',
+    message: result.pending
+      ? 'Payment is awaiting Razorpay capture confirmation.'
+      : result.idempotent
+        ? 'Payment was already verified.'
+        : 'Payment verified and aptitude assessment unlocked.',
     data: {
       payment: result.payment,
       application: result.application,
       idempotent: result.idempotent,
+      pending: Boolean(result.pending),
     },
   });
 });
@@ -59,7 +60,6 @@ export const reportFailure = asyncHandler(async (req, res) => {
 
 export const handleWebhook = asyncHandler(async (req, res) => {
   const signature = req.headers['x-razorpay-signature'];
-  const eventIdHeader = req.headers['x-razorpay-event-id'];
   const rawBody = req.rawBody || req.body;
 
   if (!signature) {
@@ -69,7 +69,6 @@ export const handleWebhook = asyncHandler(async (req, res) => {
   const result = await processRazorpayWebhook({
     rawBody,
     signature,
-    eventIdHeader,
   });
 
   return sendSuccess(res, {
@@ -87,27 +86,14 @@ export const getMyPayments = asyncHandler(async (req, res) => {
 });
 
 export const generateSimulatedCheckoutPayload = asyncHandler(async (req, res) => {
-  if (isRazorpayConfigured()) {
-    throw new AppError(
-      'Test-mode checkout simulation is disabled when Razorpay API credentials are configured.',
-      403,
-      'SIMULATION_DISABLED'
-    );
-  }
-  const { razorpayOrderId } = req.body;
-  const payment = await Payment.findOne({ razorpayOrderId });
-  if (!payment || payment.user.toString() !== req.user._id.toString()) {
-    throw new AppError('Payment order not found.', 404, 'PAYMENT_NOT_FOUND');
-  }
-  const simulatedPaymentId = `pay_sim_${crypto.randomBytes(6).toString('hex')}`;
-  const signature = generateTestSimulationSignature(razorpayOrderId, simulatedPaymentId);
+  const payment = await recordSimulatedPayment({
+    userId: req.user._id,
+    razorpayOrderId: req.body.razorpayOrderId,
+    outcome: req.body.outcome,
+  });
 
   return sendSuccess(res, {
-    message: 'Generated test-mode Razorpay simulation payload (requires /verify).',
-    data: {
-      razorpayOrderId,
-      razorpayPaymentId: simulatedPaymentId,
-      razorpaySignature: signature,
-    },
+    message: 'Simulation recorded; no real payment was made and assessment access remains locked.',
+    data: { payment, simulated: true },
   });
 });

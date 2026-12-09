@@ -3,11 +3,15 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import request from 'supertest';
 import ExcelJS from 'exceljs';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 
 import { connectDatabase, disconnectDatabase } from '../src/config/db.js';
-import { env } from '../src/config/env.js';
+import {
+  env,
+  isPaymentSimulatorEnabled,
+  validatePaymentConfiguration,
+} from '../src/config/env.js';
 import { createApp } from '../src/app.js';
 import { ensureInitialSeedData } from '../src/jobs/seedData.js';
 import { hashPassword } from '../src/utils/crypto.js';
@@ -15,7 +19,23 @@ import User from '../src/models/User.js';
 import Internship from '../src/models/Internship.js';
 import Assessment from '../src/models/Assessment.js';
 import Application from '../src/models/Application.js';
+import Payment from '../src/models/Payment.js';
 import Question from '../src/models/Question.js';
+
+const mockRazorpayClient = vi.hoisted(() => ({
+  enabled: true,
+  orders: {
+    create: vi.fn(async () => ({
+      id: `order_test_${Date.now()}_${Math.random().toString(16).slice(2)}`,
+    })),
+    fetchPayments: vi.fn(),
+  },
+  payments: { fetch: vi.fn() },
+}));
+
+vi.mock('../src/services/razorpayClient.js', () => ({
+  getRazorpayClient: () => (mockRazorpayClient.enabled ? mockRazorpayClient : null),
+}));
 
 let mongod;
 let app;
@@ -27,6 +47,24 @@ function extractCookie(res) {
   const setCookie = res.headers['set-cookie'];
   if (!setCookie || setCookie.length === 0) return '';
   return setCookie[0].split(';')[0];
+}
+
+function signWebhook(payload, secret = env.razorpayWebhookSecret) {
+  const body = JSON.stringify(payload);
+  return {
+    body,
+    signature: crypto.createHmac('sha256', secret).update(body).digest('hex'),
+  };
+}
+
+function postWebhook(payload, eventId, signatureOverride) {
+  const signed = signWebhook(payload);
+  return request(app)
+    .post('/api/payments/webhook')
+    .set('Content-Type', 'application/json')
+    .set('x-razorpay-signature', signatureOverride || signed.signature)
+    .set('x-razorpay-event-id', eventId)
+    .send(signed.body);
 }
 
 describe('Jalify Platform Backend Integration Tests', () => {
@@ -44,6 +82,11 @@ describe('Jalify Platform Backend Integration Tests', () => {
   let assessmentId = '';
 
   beforeAll(async () => {
+    env.razorpayKeyId = 'rzp_test_jalifyfixture';
+    env.razorpayKeySecret = 'test-key-secret-for-jalify';
+    env.razorpayWebhookSecret = 'test-webhook-secret-for-jalify';
+    env.paymentSimulatorEnabled = true;
+    process.env.PAYMENT_SIMULATOR_ENABLED = 'true';
     mongod = await MongoMemoryServer.create();
     await connectDatabase(mongod.getUri());
     await ensureInitialSeedData();
@@ -261,7 +304,74 @@ describe('Jalify Platform Backend Integration Tests', () => {
     expect(startRes.body.code).toBe('ASSESSMENT_LOCKED');
   });
 
-  it('7 & 8. Creates ₹29 payment order, rejects tampered signature, and verifies valid Razorpay HMAC signature', async () => {
+  it('7 & 8. Verifies Razorpay checkout signatures and refuses simulated payment unlocks', async () => {
+    const savedCredentials = {
+      keyId: env.razorpayKeyId,
+      keySecret: env.razorpayKeySecret,
+      webhookSecret: env.razorpayWebhookSecret,
+    };
+    env.razorpayKeyId = '';
+    env.razorpayKeySecret = '';
+    mockRazorpayClient.enabled = false;
+    env.paymentSimulatorEnabled = false;
+
+    const simulatorDisabled = await request(app)
+      .post('/api/payments/create-order')
+      .set('Cookie', candidateCookie)
+      .send({ applicationObjectId });
+    expect(simulatorDisabled.status).toBe(503);
+
+    env.paymentSimulatorEnabled = true;
+
+    const simulatedOrderRes = await request(app)
+      .post('/api/payments/create-order')
+      .set('Cookie', candidateCookie)
+      .send({ applicationObjectId });
+    expect(simulatedOrderRes.status).toBe(201);
+    expect(simulatedOrderRes.body.data.checkoutConfig.simulationMode).toBe(true);
+
+    const simulatedRes = await request(app)
+      .post('/api/payments/simulate-test-checkout')
+      .set('Cookie', candidateCookie)
+      .send({
+        razorpayOrderId: simulatedOrderRes.body.data.payment.razorpayOrderId,
+        outcome: 'success',
+      });
+    expect(simulatedRes.status).toBe(200);
+    expect(simulatedRes.body.data.payment.status).toBe('simulated');
+    let appCheck = await Application.findById(applicationObjectId);
+    expect(appCheck.assessmentStatus).toBe('locked');
+    expect(appCheck.paymentStatus).toBe('pending');
+
+    const simulatedVerify = await request(app)
+      .post('/api/payments/verify')
+      .set('Cookie', candidateCookie)
+      .send({
+        razorpayOrderId: simulatedOrderRes.body.data.payment.razorpayOrderId,
+        razorpayPaymentId: 'pay_simulated',
+        razorpaySignature: 'not-a-real-signature',
+      });
+    expect(simulatedVerify.status).toBe(409);
+    expect(simulatedVerify.body.code).toBe('SIMULATED_PAYMENT');
+
+    env.razorpayKeyId = savedCredentials.keyId;
+    env.razorpayKeySecret = savedCredentials.keySecret;
+    env.razorpayWebhookSecret = savedCredentials.webhookSecret;
+    mockRazorpayClient.enabled = true;
+
+    const unauthenticated = await request(app)
+      .post('/api/payments/create-order')
+      .send({ applicationObjectId });
+    expect(unauthenticated.status).toBe(401);
+    const unauthenticatedVerify = await request(app)
+      .post('/api/payments/verify')
+      .send({
+        razorpayOrderId: 'order_not_in_database',
+        razorpayPaymentId: 'pay_unauthenticated',
+        razorpaySignature: 'invalid_signature_value',
+      });
+    expect(unauthenticatedVerify.status).toBe(401);
+
     const orderRes = await request(app)
       .post('/api/payments/create-order')
       .set('Cookie', candidateCookie)
@@ -271,6 +381,26 @@ describe('Jalify Platform Backend Integration Tests', () => {
     orderId = orderRes.body.data.payment.razorpayOrderId;
     expect(orderRes.body.data.payment.amountINR).toBe(29);
     expect(orderRes.body.data.payment.amountPaise).toBe(2900);
+
+    const ownerCheck = await request(app)
+      .post('/api/payments/verify')
+      .set('Cookie', candidate2Cookie)
+      .send({
+        razorpayOrderId: orderId,
+        razorpayPaymentId: 'pay_other_owner',
+        razorpaySignature: 'invalid_signature_value',
+      });
+    expect(ownerCheck.status).toBe(403);
+
+    const invalidOrder = await request(app)
+      .post('/api/payments/verify')
+      .set('Cookie', candidateCookie)
+      .send({
+        razorpayOrderId: 'order_not_in_database',
+        razorpayPaymentId: 'pay_not_found',
+        razorpaySignature: 'invalid_signature_value',
+      });
+    expect(invalidOrder.status).toBe(404);
 
     // Tampered signature must fail and keep assessment locked
     const badVerify = await request(app)
@@ -284,80 +414,293 @@ describe('Jalify Platform Backend Integration Tests', () => {
     expect(badVerify.status).toBe(400);
     expect(badVerify.body.code).toBe('INVALID_PAYMENT_SIGNATURE');
 
-    const appCheck = await Application.findById(applicationObjectId);
+    appCheck = await Application.findById(applicationObjectId);
     expect(appCheck.assessmentStatus).toBe('locked');
 
-    // Valid signature via simulated test payload
-    const simRes = await request(app)
-      .post('/api/payments/simulate-test-checkout')
-      .set('Cookie', candidateCookie)
-      .send({ razorpayOrderId: orderId });
-    expect(simRes.status).toBe(200);
-
-    const okVerify = await request(app)
+    const paymentId = 'pay_test_captured_001';
+    const validSignature = crypto
+      .createHmac('sha256', env.razorpayKeySecret)
+      .update(`${orderId}|${paymentId}`)
+      .digest('hex');
+    mockRazorpayClient.payments.fetch.mockResolvedValueOnce({
+      id: paymentId,
+      order_id: orderId,
+      amount: 2901,
+      currency: 'INR',
+      status: 'captured',
+    });
+    const incorrectAmount = await request(app)
       .post('/api/payments/verify')
       .set('Cookie', candidateCookie)
-      .send(simRes.body.data);
-    expect(okVerify.status).toBe(200);
-    expect(okVerify.body.data.application.paymentStatus).toBe('paid');
-    expect(okVerify.body.data.application.assessmentStatus).toBe('unlocked');
+      .send({
+        razorpayOrderId: orderId,
+        razorpayPaymentId: paymentId,
+        razorpaySignature: validSignature,
+      });
+    expect(incorrectAmount.status).toBe(400);
+    expect(incorrectAmount.body.code).toBe('PAYMENT_DETAILS_MISMATCH');
+
+    mockRazorpayClient.payments.fetch.mockResolvedValueOnce({
+      id: paymentId,
+      order_id: orderId,
+      amount: 2900,
+      currency: 'INR',
+      status: 'captured',
+    });
+    const actualVerify = await request(app)
+      .post('/api/payments/verify')
+      .set('Cookie', candidateCookie)
+      .send({
+        razorpayOrderId: orderId,
+        razorpayPaymentId: paymentId,
+        razorpaySignature: validSignature,
+      });
+    expect(actualVerify.status).toBe(200);
+    expect(actualVerify.body.data.application.paymentStatus).toBe('paid');
+    expect(actualVerify.body.data.application.assessmentStatus).toBe('unlocked');
+    expect(actualVerify.body.data.idempotent).toBe(false);
+
+    const repeatedVerify = await request(app)
+      .post('/api/payments/verify')
+      .set('Cookie', candidateCookie)
+      .send({
+        razorpayOrderId: orderId,
+        razorpayPaymentId: paymentId,
+        razorpaySignature: validSignature,
+      });
+    expect(repeatedVerify.status).toBe(200);
+    expect(repeatedVerify.body.data.idempotent).toBe(true);
   });
 
-  it('9. Processes Razorpay webhook with signature validation and idempotency', async () => {
-    // Create order on second application
-    const order2Res = await request(app)
+  it('9. Processes payment states, failures, captured orders, and duplicate webhooks safely', async () => {
+    const savedCredentials = {
+      keyId: env.razorpayKeyId,
+      keySecret: env.razorpayKeySecret,
+      webhookSecret: env.razorpayWebhookSecret,
+    };
+    env.razorpayKeyId = '';
+    env.razorpayKeySecret = '';
+    env.paymentSimulatorEnabled = true;
+    mockRazorpayClient.enabled = false;
+    const simulatedOrderRes = await request(app)
       .post('/api/payments/create-order')
       .set('Cookie', candidateCookie)
       .send({ applicationObjectId: secondApplicationObjectId });
-    const order2Id = order2Res.body.data.payment.razorpayOrderId;
+    const simulatedFailure = await request(app)
+      .post('/api/payments/simulate-test-checkout')
+      .set('Cookie', candidateCookie)
+      .send({
+        razorpayOrderId: simulatedOrderRes.body.data.payment.razorpayOrderId,
+        outcome: 'failure',
+      });
+    expect(simulatedFailure.status).toBe(200);
+    expect(simulatedFailure.body.data.payment.status).toBe('failed');
+    let appCheck = await Application.findById(secondApplicationObjectId);
+    expect(appCheck.assessmentStatus).toBe('locked');
 
-    const webhookPayload = JSON.stringify({
-      id: 'evt_test_unique_1001',
-      event: 'payment.captured',
-      payload: {
-        payment: {
-          entity: {
-            id: 'pay_wh_999001',
-            order_id: order2Id,
-            status: 'captured',
+    env.razorpayKeyId = savedCredentials.keyId;
+    env.razorpayKeySecret = savedCredentials.keySecret;
+    env.razorpayWebhookSecret = savedCredentials.webhookSecret;
+    mockRazorpayClient.enabled = true;
+
+    const [order2Res, duplicateOrderRes] = await Promise.all([
+      request(app)
+        .post('/api/payments/create-order')
+        .set('Cookie', candidateCookie)
+        .send({ applicationObjectId: secondApplicationObjectId }),
+      request(app)
+        .post('/api/payments/create-order')
+        .set('Cookie', candidateCookie)
+        .send({ applicationObjectId: secondApplicationObjectId }),
+    ]);
+    expect(order2Res.status).toBe(201);
+    const order2Id = order2Res.body.data.payment.razorpayOrderId;
+    expect(duplicateOrderRes.body.data.payment.razorpayOrderId).toBe(order2Id);
+
+    const badWh = await postWebhook(
+      {
+        event: 'payment.captured',
+        payload: {
+          payment: {
+            entity: {
+              id: 'pay_wh_bad_sig',
+              order_id: order2Id,
+              amount: 2900,
+              currency: 'INR',
+              status: 'captured',
+            },
           },
         },
       },
-    });
-
-    const secret = env.razorpayKeySecret || 'jalify_unconfigured_test_secret';
-    const validWebhookSig = crypto
-      .createHmac('sha256', secret)
-      .update(webhookPayload)
-      .digest('hex');
-
-    // Invalid webhook signature rejected
-    const badWh = await request(app)
-      .post('/api/payments/webhook')
-      .set('Content-Type', 'application/json')
-      .set('x-razorpay-signature', 'bad_sig')
-      .send(webhookPayload);
+      'evt_bad_signature',
+      'bad_sig'
+    );
     expect(badWh.status).toBe(401);
 
-    // First valid webhook call unlocks application
-    const wh1 = await request(app)
-      .post('/api/payments/webhook')
-      .set('Content-Type', 'application/json')
-      .set('x-razorpay-signature', validWebhookSig)
-      .set('x-razorpay-event-id', 'evt_test_unique_1001')
-      .send(webhookPayload);
+    const invalidAmountWh = await postWebhook(
+      {
+        event: 'payment.captured',
+        payload: {
+          payment: {
+            entity: {
+              id: 'pay_wh_wrong_amount',
+              order_id: order2Id,
+              amount: 2901,
+              currency: 'INR',
+              status: 'captured',
+            },
+          },
+        },
+      },
+      'evt_wrong_amount'
+    );
+    expect(invalidAmountWh.status).toBe(400);
+
+    const createdWh = await postWebhook(
+      {
+        event: 'payment.created',
+        payload: {
+          payment: {
+            entity: {
+              id: 'pay_wh_created',
+              order_id: order2Id,
+              amount: 2900,
+              currency: 'INR',
+              status: 'created',
+            },
+          },
+        },
+      },
+      'evt_payment_created'
+    );
+    expect(createdWh.status).toBe(200);
+
+    const authorizedWh = await postWebhook(
+      {
+        event: 'payment.authorized',
+        payload: {
+          payment: {
+            entity: {
+              id: 'pay_wh_authorized',
+              order_id: order2Id,
+              amount: 2900,
+              currency: 'INR',
+              status: 'authorized',
+            },
+          },
+        },
+      },
+      'evt_payment_authorized'
+    );
+    expect(authorizedWh.status).toBe(200);
+    const attemptedPayment = await Payment.findOne({ razorpayOrderId: order2Id });
+    expect(attemptedPayment.status).toBe('attempted');
+    appCheck = await Application.findById(secondApplicationObjectId);
+    expect(appCheck.assessmentStatus).toBe('locked');
+
+    const failedWh = await postWebhook(
+      {
+        event: 'payment.failed',
+        payload: {
+          payment: {
+            entity: {
+              id: 'pay_wh_failed',
+              order_id: order2Id,
+              amount: 2900,
+              currency: 'INR',
+              status: 'failed',
+              error_description: 'Insufficient funds',
+            },
+          },
+        },
+      },
+      'evt_payment_failed'
+    );
+    expect(failedWh.status).toBe(200);
+    appCheck = await Application.findById(secondApplicationObjectId);
+    expect(appCheck.paymentStatus).toBe('failed');
+    expect(appCheck.assessmentStatus).toBe('locked');
+
+    const retryOrderRes = await request(app)
+      .post('/api/payments/create-order')
+      .set('Cookie', candidateCookie)
+      .send({ applicationObjectId: secondApplicationObjectId });
+    const retryOrderId = retryOrderRes.body.data.payment.razorpayOrderId;
+
+    const orderPaidEvent = {
+      event: 'order.paid',
+      payload: {
+        order: {
+          entity: {
+            id: retryOrderId,
+            amount: 2900,
+            currency: 'INR',
+            status: 'paid',
+          },
+        },
+      },
+    };
+    mockRazorpayClient.orders.fetchPayments.mockResolvedValueOnce({
+      items: [
+        {
+          id: 'pay_wh_captured_001',
+          order_id: retryOrderId,
+          amount: 2900,
+          currency: 'INR',
+          status: 'captured',
+        },
+      ],
+    });
+    const wh1 = await postWebhook(orderPaidEvent, 'evt_order_paid_1001');
     expect(wh1.status).toBe(200);
     expect(wh1.body.data.duplicate).toBe(false);
+    appCheck = await Application.findById(secondApplicationObjectId);
+    expect(appCheck.paymentStatus).toBe('paid');
+    expect(appCheck.assessmentStatus).toBe('unlocked');
 
-    // Second identical webhook event is idempotent
-    const wh2 = await request(app)
-      .post('/api/payments/webhook')
-      .set('Content-Type', 'application/json')
-      .set('x-razorpay-signature', validWebhookSig)
-      .set('x-razorpay-event-id', 'evt_test_unique_1001')
-      .send(webhookPayload);
+    const wh2 = await postWebhook(orderPaidEvent, 'evt_order_paid_replay');
     expect(wh2.status).toBe(200);
     expect(wh2.body.data.duplicate).toBe(true);
+  });
+
+  it('requires production Razorpay credentials and disables the simulator in production', () => {
+    const previous = {
+      nodeEnv: env.nodeEnv,
+      keyId: env.razorpayKeyId,
+      keySecret: env.razorpayKeySecret,
+      webhookSecret: env.razorpayWebhookSecret,
+      simulator: env.paymentSimulatorEnabled,
+      processSimulator: process.env.PAYMENT_SIMULATOR_ENABLED,
+    };
+
+    env.nodeEnv = 'production';
+    env.razorpayKeyId = '';
+    env.razorpayKeySecret = '';
+    env.razorpayWebhookSecret = '';
+    env.paymentSimulatorEnabled = true;
+    process.env.PAYMENT_SIMULATOR_ENABLED = 'true';
+    expect(isPaymentSimulatorEnabled()).toBe(false);
+    expect(() => validatePaymentConfiguration()).toThrow(/production payment configuration/i);
+
+    env.razorpayKeyId = 'rzp_live_validfixture';
+    env.razorpayKeySecret = 'production-key-secret';
+    env.razorpayWebhookSecret = 'separate-production-webhook-secret';
+    expect(() => validatePaymentConfiguration()).toThrow(/PAYMENT_SIMULATOR_ENABLED=false/);
+
+    env.paymentSimulatorEnabled = false;
+    process.env.PAYMENT_SIMULATOR_ENABLED = 'false';
+    expect(() => validatePaymentConfiguration()).not.toThrow();
+
+    env.nodeEnv = previous.nodeEnv;
+    env.razorpayKeyId = previous.keyId;
+    env.razorpayKeySecret = previous.keySecret;
+    env.razorpayWebhookSecret = previous.webhookSecret;
+    env.paymentSimulatorEnabled = previous.simulator;
+    if (previous.processSimulator === undefined) {
+      delete process.env.PAYMENT_SIMULATOR_ENABLED;
+    } else {
+      process.env.PAYMENT_SIMULATOR_ENABLED = previous.processSimulator;
+    }
   });
 
   it('11, 12, 13 & 14. Starts randomized 40-question assessment without exposing answers, saves answers, handles timer expiry & auto-submit, and scores accurately', async () => {

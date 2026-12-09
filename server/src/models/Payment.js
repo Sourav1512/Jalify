@@ -72,7 +72,7 @@ const paymentSchema = new mongoose.Schema(
     },
     status: {
       type: String,
-      enum: ['created', 'attempted', 'paid', 'failed', 'refunded', 'waived'],
+      enum: ['created', 'attempted', 'paid', 'failed', 'refunded', 'waived', 'simulated'],
       default: 'created',
       index: true,
     },
@@ -98,6 +98,15 @@ const paymentSchema = new mongoose.Schema(
   },
   {
     timestamps: true,
+  }
+);
+
+paymentSchema.index(
+  { application: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { status: 'created' },
+    name: 'unique_active_payment_order_per_application',
   }
 );
 

@@ -33,9 +33,10 @@ export const env = {
   emailFromName: process.env.EMAIL_FROM_NAME || 'Jalify Recruitment',
   emailFromAddress: process.env.EMAIL_FROM_ADDRESS || 'careers@jalify.example',
 
-  razorpayKeyId: process.env.RAZORPAY_KEY_ID || '',
-  razorpayKeySecret: process.env.RAZORPAY_KEY_SECRET || '',
-  razorpayWebhookSecret: process.env.RAZORPAY_WEBHOOK_SECRET || '',
+  razorpayKeyId: (process.env.RAZORPAY_KEY_ID || '').trim(),
+  razorpayKeySecret: (process.env.RAZORPAY_KEY_SECRET || '').trim(),
+  razorpayWebhookSecret: (process.env.RAZORPAY_WEBHOOK_SECRET || '').trim(),
+  paymentSimulatorEnabled: process.env.PAYMENT_SIMULATOR_ENABLED === 'true',
 
   storageDriver: process.env.STORAGE_DRIVER || 'local',
   maxUploadSizeMb: Number(process.env.MAX_UPLOAD_SIZE_MB || 5),
@@ -47,11 +48,40 @@ export const env = {
 
 export const isRazorpayConfigured = () =>
   Boolean(
-    env.razorpayKeyId &&
-      env.razorpayKeySecret &&
-      !env.razorpayKeyId.includes('replace_with') &&
-      !env.razorpayKeySecret.includes('replace_with')
+    /^rzp_(test|live)_[A-Za-z0-9]+$/.test(env.razorpayKeyId.trim()) &&
+      env.razorpayKeySecret.trim() &&
+      !env.razorpayKeySecret.toLowerCase().includes('replace_with')
   );
+
+export const isPaymentSimulatorEnabled = () =>
+  env.paymentSimulatorEnabled && ['development', 'test'].includes(env.nodeEnv);
+
+export function validatePaymentConfiguration() {
+  const simulatorSetting = process.env.PAYMENT_SIMULATOR_ENABLED;
+  if (simulatorSetting && !['true', 'false'].includes(simulatorSetting)) {
+    throw new Error('PAYMENT_SIMULATOR_ENABLED must be either "true" or "false".');
+  }
+
+  if (env.nodeEnv === 'production') {
+    const missing = [];
+    if (!isRazorpayConfigured()) {
+      missing.push('valid RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET');
+    }
+    if (
+      !env.razorpayWebhookSecret.trim() ||
+      env.razorpayWebhookSecret.toLowerCase().includes('replace_with') ||
+      env.razorpayWebhookSecret.trim() === env.razorpayKeySecret.trim()
+    ) {
+      missing.push('a separate RAZORPAY_WEBHOOK_SECRET');
+    }
+    if (env.paymentSimulatorEnabled) {
+      missing.push('PAYMENT_SIMULATOR_ENABLED=false');
+    }
+    if (missing.length) {
+      throw new Error(`Invalid production payment configuration: ${missing.join(', ')} required.`);
+    }
+  }
+}
 
 export const isEmailConfigured = () =>
   Boolean(

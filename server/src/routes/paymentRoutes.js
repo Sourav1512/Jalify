@@ -6,6 +6,7 @@ import { validateBody } from '../middleware/validate.js';
 import {
   createOrderSchema,
   paymentFailureSchema,
+  simulatedPaymentSchema,
   verifyPaymentSchema,
 } from '../validators/paymentValidator.js';
 
@@ -19,7 +20,12 @@ router.use(authenticate, requireRole('candidate'));
 router.post('/create-order', paymentLimiter, validateBody(createOrderSchema), paymentController.createOrder);
 router.post('/verify', paymentLimiter, validateBody(verifyPaymentSchema), paymentController.verifyPayment);
 router.post('/failure', paymentLimiter, validateBody(paymentFailureSchema), paymentController.reportFailure);
-router.post('/simulate-test-checkout', paymentLimiter, paymentController.generateSimulatedCheckoutPayload);
+router.post(
+  '/simulate-test-checkout',
+  paymentLimiter,
+  validateBody(simulatedPaymentSchema),
+  paymentController.generateSimulatedCheckoutPayload
+);
 router.get('/me', paymentController.getMyPayments);
 
 export default router;

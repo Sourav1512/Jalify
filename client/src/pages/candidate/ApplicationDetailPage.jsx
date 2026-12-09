@@ -19,10 +19,11 @@ import { PageLoader } from '../../components/ui/PageLoader';
 import api, { getApiErrorMessage } from '../../services/api';
 
 function loadRazorpayScript() {
+  if (window.Razorpay) return Promise.resolve(true);
   return new Promise((resolve) => {
-    if (window.Razorpay) return resolve(true);
     const script = document.createElement('script');
     script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+    script.async = true;
     script.onload = () => resolve(true);
     script.onerror = () => resolve(false);
     document.body.appendChild(script);
@@ -38,6 +39,7 @@ export function ApplicationDetailPage() {
   const [assessments, setAssessments] = useState([]);
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState(false);
+  const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [error, setError] = useState('');
   const [paymentFeedback, setPaymentFeedback] = useState({ type: '', text: '' });
   const [simModal, setSimModal] = useState(null);
@@ -66,6 +68,7 @@ export function ApplicationDetailPage() {
   }, [loadDetail]);
 
   const handlePayFee = async () => {
+    if (actionLoading || checkoutOpen) return;
     setError('');
     setPaymentFeedback({ type: '', text: '' });
     setActionLoading(true);
@@ -86,6 +89,8 @@ export function ApplicationDetailPage() {
         throw new Error('Could not load Razorpay Checkout SDK. Check your internet connection.');
       }
 
+      let failureReported = false;
+      let failureReportError = '';
       const rzp = new window.Razorpay({
         key: checkoutConfig.keyId,
         amount: checkoutConfig.amountPaise,
@@ -94,41 +99,82 @@ export function ApplicationDetailPage() {
         description: `Aptitude Assessment Fee (${application.applicationId})`,
         order_id: checkoutConfig.orderId,
         handler: async (response) => {
+          setCheckoutOpen(false);
+          setActionLoading(true);
           try {
-            await api.post('/payments/verify', {
+            const verifyRes = await api.post('/payments/verify', {
               razorpayOrderId: response.razorpay_order_id,
               razorpayPaymentId: response.razorpay_payment_id,
               razorpaySignature: response.razorpay_signature,
             });
-            setPaymentFeedback({
-              type: 'success',
-              text: 'Payment verified on server! Your aptitude assessment is now unlocked.',
-            });
-            loadDetail();
+            const pending = verifyRes.data?.data?.pending;
+            setPaymentFeedback(
+              pending
+                ? {
+                    type: 'warning',
+                    text: 'Razorpay received the payment. Assessment access will unlock after capture confirmation.',
+                  }
+                : {
+                    type: 'success',
+                    text: 'Payment verified on the server. Your aptitude assessment is now unlocked.',
+                  }
+            );
+            await loadDetail();
           } catch (verifyErr) {
             setPaymentFeedback({
               type: 'error',
               text: getApiErrorMessage(verifyErr),
             });
+            await loadDetail();
+          } finally {
+            setActionLoading(false);
           }
         },
         modal: {
-          ondismiss: async () => {
-            await api.post('/payments/failure', {
-              razorpayOrderId: checkoutConfig.orderId,
-              reason: 'Checkout window dismissed by user',
-            }).catch(() => {});
-            setPaymentFeedback({
-              type: 'warning',
-              text: 'Checkout closed before payment verification. You can retry whenever ready.',
-            });
+          ondismiss: () => {
+            setCheckoutOpen(false);
+            if (!failureReported) {
+              setPaymentFeedback({
+                type: 'warning',
+                text: 'Checkout was closed. No payment was confirmed; you can retry whenever ready.',
+              });
+            }
             loadDetail();
           },
         },
         theme: { color: '#315EAA' },
       });
+      rzp.on('payment.failed', async (response) => {
+        failureReported = true;
+        setCheckoutOpen(false);
+        setActionLoading(true);
+        try {
+          await api.post('/payments/failure', {
+            razorpayOrderId: checkoutConfig.orderId,
+            reason: response.error?.description || 'Razorpay reported a failed payment.',
+          });
+        } catch (failureErr) {
+          failureReportError = getApiErrorMessage(failureErr);
+        } finally {
+          setPaymentFeedback(
+            failureReportError
+              ? {
+                  type: 'warning',
+                  text: `${failureReportError} Razorpay will reconcile payment status by webhook.`,
+                }
+              : {
+                  type: 'error',
+                  text: 'Razorpay reported that the payment failed. Your assessment remains locked.',
+                }
+          );
+          await loadDetail();
+          setActionLoading(false);
+        }
+      });
+      setCheckoutOpen(true);
       rzp.open();
     } catch (err) {
+      setCheckoutOpen(false);
       setError(getApiErrorMessage(err));
     } finally {
       setActionLoading(false);
@@ -136,24 +182,24 @@ export function ApplicationDetailPage() {
   };
 
   const handleSimulatedPayment = async (outcome) => {
-    if (!simModal) return;
+    if (!simModal || actionLoading) return;
     setActionLoading(true);
     setPaymentFeedback({ type: '', text: '' });
     try {
       if (outcome === 'success') {
-        const simPayloadRes = await api.post('/payments/simulate-test-checkout', {
+        await api.post('/payments/simulate-test-checkout', {
           razorpayOrderId: simModal.orderId,
+          outcome,
         });
-        await api.post('/payments/verify', simPayloadRes.data.data);
         setSimModal(null);
         setPaymentFeedback({
-          type: 'success',
-          text: 'Test-mode payment signature verified on server! Assessment unlocked.',
+          type: 'warning',
+          text: 'Simulation completed only. No real payment was made, and your assessment remains locked.',
         });
       } else {
-        await api.post('/payments/failure', {
+        await api.post('/payments/simulate-test-checkout', {
           razorpayOrderId: simModal.orderId,
-          reason: 'Simulated payment failure/cancellation in Test Mode',
+          outcome,
         });
         setSimModal(null);
         setPaymentFeedback({
@@ -266,7 +312,7 @@ export function ApplicationDetailPage() {
                 60-minute online assessment. We never store card or UPI credentials.
               </p>
 
-              <Button onClick={handlePayFee} loading={actionLoading} className="w-full">
+              <Button onClick={handlePayFee} loading={actionLoading || checkoutOpen} className="w-full">
                 {application.paymentStatus === 'failed' ? (
                   <>
                     <RefreshCw className="h-4 w-4" />
@@ -398,7 +444,7 @@ export function ApplicationDetailPage() {
         </div>
       </Card>
 
-      {/* Razorpay Test-Mode Simulator Modal (only shown when live/test Razorpay credentials aren't configured) */}
+      {/* Development-only simulator modal; simulated outcomes cannot unlock assessments. */}
       <Modal
         open={Boolean(simModal)}
         onClose={() => setSimModal(null)}
@@ -406,9 +452,8 @@ export function ApplicationDetailPage() {
       >
         <div className="space-y-4">
           <Alert variant="info">
-            Razorpay API keys are currently using placeholder values in <code>server/.env</code>.
-            This test simulator exercises the exact backend order creation, HMAC-SHA256 signature
-            verification, and database unlock flow without charging a real card.
+            The development simulator is enabled explicitly in server configuration. It does not
+            contact Razorpay, create a real payment, or unlock the assessment.
           </Alert>
 
           <div className="p-4 rounded-lg bg-[#F7F8FA] border border-[#E7EAF0] text-sm space-y-1.5">
@@ -434,7 +479,7 @@ export function ApplicationDetailPage() {
               onClick={() => handleSimulatedPayment('success')}
             >
               <ShieldCheck className="h-4 w-4" />
-              Simulate Verified Payment
+              Simulate Outcome (No Payment)
             </Button>
             <Button
               variant="danger"
