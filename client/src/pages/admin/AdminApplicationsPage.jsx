@@ -8,7 +8,7 @@ import { Modal } from '../../components/ui/Modal';
 import { Alert } from '../../components/ui/Alert';
 import { PageLoader } from '../../components/ui/PageLoader';
 import { usePublicConfig } from '../../context/PublicConfigContext';
-import api, { getApiErrorMessage } from '../../services/api';
+import api, { getApiErrorMessage, getApiUrl } from '../../services/api';
 import { APPLICATION_STATUSES } from '@shared/constants.js';
 
 export function AdminApplicationsPage() {
@@ -142,7 +142,7 @@ export function AdminApplicationsPage() {
     if (filters.paymentStatus) params.set('paymentStatus', filters.paymentStatus);
     if (filters.assessmentStatus) params.set('assessmentStatus', filters.assessmentStatus);
     if (filters.status) params.set('status', filters.status);
-    window.open(`/api/admin/reports/excel?${params.toString()}`, '_blank');
+    window.open(getApiUrl(`/admin/reports/excel?${params.toString()}`), '_blank');
   };
 
   return (
@@ -391,7 +391,9 @@ export function AdminApplicationsPage() {
                 </div>
                 {detailModal.application.snapshot?.documents?.resume?.documentId && (
                   <a
-                    href={`/api/candidate/documents/${detailModal.application.candidate._id}/${detailModal.application.snapshot.documents.resume.documentId}`}
+                    href={getApiUrl(
+                      `/candidate/documents/${detailModal.application.candidate._id}/${detailModal.application.snapshot.documents.resume.documentId}`
+                    )}
                     target="_blank"
                     rel="noreferrer"
                     className="inline-flex items-center gap-1.5 text-xs font-medium text-[#315EAA] hover:underline pt-1"

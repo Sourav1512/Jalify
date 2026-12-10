@@ -117,7 +117,7 @@ export const markNotificationRead = asyncHandler(async (req, res) => {
   const notification = await Notification.findOneAndUpdate(
     { _id: id, user: req.user._id },
     { read: true },
-    { new: true }
+    { returnDocument: 'after' }
   );
   if (!notification) {
     throw new AppError('Notification not found.', 404, 'NOTIFICATION_NOT_FOUND');

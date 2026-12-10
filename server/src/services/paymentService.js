@@ -147,12 +147,14 @@ export async function completeVerifiedPayment({
     }
 
     if (!alreadyPaid) {
-      const reusedPaymentId = await Payment.exists({
-        _id: { $ne: freshPayment._id },
-        razorpayPaymentId,
+      const reusedPaymentIdQuery = Payment.exists({
+      _id: { $ne: freshPayment._id },
+      razorpayPaymentId,
       });
-      if (session) reusedPaymentId.session(session);
-      if (await reusedPaymentId) {
+      if (session) reusedPaymentIdQuery.session(session);
+
+      const reusedPaymentId = await reusedPaymentIdQuery;
+      if (reusedPaymentId) {
         throw new AppError('Razorpay payment is already linked to another order.', 409, 'DUPLICATE_PAYMENT');
       }
 
@@ -174,7 +176,7 @@ export async function completeVerifiedPayment({
       freshPayment = await Payment.findOneAndUpdate(
         { _id: freshPayment._id, status: { $ne: 'paid' } },
         update,
-        { ...opts, new: true, runValidators: true }
+        { ...opts, returnDocument: 'after', runValidators: true }
       );
       paymentTransitioned = Boolean(freshPayment);
       if (!freshPayment) {
@@ -183,6 +185,16 @@ export async function completeVerifiedPayment({
     }
     if (!freshPayment) {
       throw new AppError('Payment record not found.', 404, 'PAYMENT_NOT_FOUND');
+    }
+    if (
+      freshPayment.status === 'paid' &&
+      freshPayment.razorpayPaymentId !== razorpayPaymentId
+    ) {
+      throw new AppError(
+        'A different Razorpay payment is already recorded for this order.',
+        409,
+        'PAYMENT_ID_MISMATCH'
+      );
     }
 
     const eventAlreadyProcessed =
@@ -194,7 +206,7 @@ export async function completeVerifiedPayment({
           $addToSet: { processedWebhookEventIds: webhookEvent.eventId },
           $push: { webhookEvents: webhookEvent },
         },
-        { ...opts, new: true }
+        { ...opts, returnDocument: 'after' }
       ) || freshPayment;
     }
 
@@ -213,7 +225,7 @@ export async function completeVerifiedPayment({
       await Application.findOneAndUpdate(
         { _id: application._id, paymentStatus: { $nin: ['paid', 'waived'] } },
         { $set: update },
-        { ...opts, new: true, runValidators: true }
+        { ...opts, returnDocument: 'after', runValidators: true }
       );
     }
 
@@ -257,18 +269,6 @@ export async function verifyCheckoutPayment({
       'INVALID_PAYMENT_SIGNATURE'
     );
   }
-  if (payment.status === 'paid') {
-    if (payment.razorpayPaymentId !== razorpayPaymentId) {
-      throw new AppError('Razorpay payment ID does not match the recorded capture.', 409, 'PAYMENT_ID_MISMATCH');
-    }
-    const result = await completeVerifiedPayment({
-      payment,
-      razorpayPaymentId,
-      verifiedVia: payment.verifiedVia || 'checkout_signature',
-    });
-    return { ...result, idempotent: true };
-  }
-
   const reusedPaymentId = await Payment.exists({
     _id: { $ne: payment._id },
     razorpayPaymentId,
@@ -289,6 +289,21 @@ export async function verifyCheckoutPayment({
     gatewayPayment.currency !== payment.currency
   ) {
     throw new AppError('Razorpay payment details do not match this order.', 400, 'PAYMENT_DETAILS_MISMATCH');
+  }
+
+  if (payment.status === 'paid') {
+    if (
+      payment.razorpayPaymentId !== razorpayPaymentId ||
+      gatewayPayment.status !== 'captured'
+    ) {
+      throw new AppError('Recorded payment does not match the captured Razorpay payment.', 409, 'PAYMENT_ID_MISMATCH');
+    }
+    const result = await completeVerifiedPayment({
+      payment,
+      razorpayPaymentId,
+      verifiedVia: payment.verifiedVia || 'checkout_signature',
+    });
+    return { ...result, idempotent: true };
   }
 
   if (gatewayPayment.status === 'captured') {
@@ -376,7 +391,7 @@ export async function recordPaymentFailure({ userId, razorpayOrderId, reason }) 
         failureReason: reason || 'Payment cancelled or failed at checkout.',
       },
     },
-    { new: true, runValidators: true }
+    { returnDocument: 'after', runValidators: true }
   );
   if (!updatedPayment) {
     return Payment.findById(payment._id);
@@ -433,7 +448,7 @@ export async function recordSimulatedPayment({ userId, razorpayOrderId, outcome 
   return payment;
 }
 
-export async function processRazorpayWebhook({ rawBody, signature }) {
+export async function processRazorpayWebhook({ rawBody, signature, eventIdHeader }) {
   const isValid = verifyRazorpayWebhookSignature(
     rawBody,
     signature,
@@ -460,6 +475,7 @@ export async function processRazorpayWebhook({ rawBody, signature }) {
 
   const eventId =
     payload.id ||
+    eventIdHeader ||
     crypto
       .createHash('sha256')
       .update(Buffer.isBuffer(rawBody) ? rawBody : String(rawBody))
@@ -589,7 +605,7 @@ export async function processRazorpayWebhook({ rawBody, signature }) {
     const updatedPayment = await Payment.findOneAndUpdate(
       { _id: payment._id, processedWebhookEventIds: { $ne: eventId }, status: { $ne: 'paid' } },
       update,
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
     if (!updatedPayment) {
       const current = await Payment.findById(payment._id);

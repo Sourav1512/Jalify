@@ -1,11 +1,13 @@
 export const APPLICATION_STATUSES = [
   'Draft',
+  'Pending',
   'Submitted',
   'Payment Pending',
   'Assessment Pending',
   'Assessment Completed',
   'Under Review',
   'Shortlisted',
+  'Interview',
   'Interview Scheduled',
   'Selected',
   'Rejected',

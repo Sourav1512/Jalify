@@ -62,7 +62,11 @@ export function errorHandler(err, req, res, _next) {
   }
 
   if (env.nodeEnv !== 'test') {
-    console.error('[Unhandled Error]', err);
+    if (req.originalUrl.split('?')[0] === '/api/payments/webhook') {
+      console.error('[Webhook Error] Processing failed.');
+    } else {
+      console.error('[Unhandled Error]', err);
+    }
   }
 
   return res.status(500).json({

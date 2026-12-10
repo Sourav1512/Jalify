@@ -73,3 +73,19 @@ export function requireRole(...roles) {
     return next();
   };
 }
+
+export function requireEmailVerified(req, res, next) {
+  if (!req.user) {
+    return next(new AppError('Authentication required.', 401, 'UNAUTHORIZED'));
+  }
+  if (!req.user.isEmailVerified) {
+    return next(
+      new AppError(
+        'Please verify your email address before continuing.',
+        403,
+        'EMAIL_NOT_VERIFIED'
+      )
+    );
+  }
+  return next();
+}

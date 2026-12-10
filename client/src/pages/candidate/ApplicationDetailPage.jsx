@@ -16,7 +16,7 @@ import { Button } from '../../components/ui/Button';
 import { Alert } from '../../components/ui/Alert';
 import { Modal } from '../../components/ui/Modal';
 import { PageLoader } from '../../components/ui/PageLoader';
-import api, { getApiErrorMessage } from '../../services/api';
+import api, { getApiErrorMessage, getApiUrl } from '../../services/api';
 
 function loadRazorpayScript() {
   if (window.Razorpay) return Promise.resolve(true);
@@ -426,7 +426,9 @@ export function ApplicationDetailPage() {
             <div className="text-xs font-semibold uppercase text-[#687385]">Documents &amp; Links</div>
             {application.snapshot?.documents?.resume?.documentId && (
               <a
-                href={`/api/candidate/documents/${application.candidate}/${application.snapshot.documents.resume.documentId}`}
+                href={getApiUrl(
+                  `/candidate/documents/${application.candidate}/${application.snapshot.documents.resume.documentId}`
+                )}
                 target="_blank"
                 rel="noreferrer"
                 className="inline-flex items-center gap-1.5 text-[#315EAA] hover:underline"

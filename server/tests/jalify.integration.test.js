@@ -4,7 +4,8 @@ import path from 'node:path';
 import request from 'supertest';
 import ExcelJS from 'exceljs';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { MongoMemoryServer } from 'mongodb-memory-server';
+import os from 'node:os';
+import mongoose from 'mongoose';
 
 import { connectDatabase, disconnectDatabase } from '../src/config/db.js';
 import {
@@ -37,8 +38,9 @@ vi.mock('../src/services/razorpayClient.js', () => ({
   getRazorpayClient: () => (mockRazorpayClient.enabled ? mockRazorpayClient : null),
 }));
 
-let mongod;
 let app;
+let testDatabaseName;
+let testUploadDir;
 
 const PDF_BUFFER = Buffer.from('%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<<>>\n%%EOF', 'utf8');
 const FAKE_PDF_BUFFER = Buffer.from('NOT_A_REAL_PDF_FILE_CONTENT', 'utf8');
@@ -81,43 +83,80 @@ describe('Jalify Platform Backend Integration Tests', () => {
   let orderId = '';
   let assessmentId = '';
 
-  beforeAll(async () => {
-    env.razorpayKeyId = 'rzp_test_jalifyfixture';
-    env.razorpayKeySecret = 'test-key-secret-for-jalify';
-    env.razorpayWebhookSecret = 'test-webhook-secret-for-jalify';
-    env.paymentSimulatorEnabled = true;
-    process.env.PAYMENT_SIMULATOR_ENABLED = 'true';
-    mongod = await MongoMemoryServer.create();
-    await connectDatabase(mongod.getUri());
-    await ensureInitialSeedData();
-    app = createApp();
+beforeAll(async () => {
+  env.razorpayKeyId = 'rzp_test_jalifyfixture';
+  env.razorpayKeySecret = 'test-key-secret-for-jalify';
+  env.razorpayWebhookSecret = 'test-webhook-secret-for-jalify';
+  env.paymentSimulatorEnabled = true;
+  process.env.PAYMENT_SIMULATOR_ENABLED = 'true';
 
-    // Create Admin user securely for admin tests
-    const adminPasswordHash = await hashPassword('AdminStrong123!');
-    await User.create({
-      name: 'Jalify Admin',
-      email: 'admin@jalify.example',
-      passwordHash: adminPasswordHash,
-      role: 'admin',
-      isEmailVerified: true,
+  // Create an isolated database for this test run.
+  testDatabaseName = `jalify_test_${process.pid}_${Date.now()}`;
+  const testMongoUri = `mongodb://127.0.0.1:27017/${testDatabaseName}`;
+
+  // Keep uploaded test documents outside the project storage directory.
+  testUploadDir = await fs.mkdtemp(
+    path.join(os.tmpdir(), 'jalify-test-uploads-')
+  );
+  env.uploadDir = testUploadDir;
+
+  await connectDatabase(testMongoUri);
+  await ensureInitialSeedData();
+  app = createApp();
+
+  const adminPasswordHash = await hashPassword('AdminStrong123!');
+  await User.create({
+    name: 'Jalify Admin',
+    email: 'admin@jalify.example',
+    passwordHash: adminPasswordHash,
+    role: 'admin',
+    isEmailVerified: true,
+  });
+
+  const internships = await Internship.find().sort({ displayOrder: 1 });
+  webInternId = internships.find(
+    (i) => i.slug === 'web-development-intern'
+  )._id.toString();
+
+  marketingInternId = internships.find(
+    (i) => i.slug === 'digital-marketing-intern'
+  )._id.toString();
+});
+
+  it('reports database status while preserving the existing health response fields', async () => {
+    const res = await request(app).get('/api/health');
+
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({
+      success: true,
+      service: 'jalify-api',
+      environment: env.nodeEnv,
+      database: { status: 'connected' },
     });
-
-    const internships = await Internship.find().sort({ displayOrder: 1 });
-    webInternId = internships.find((i) => i.slug === 'web-development-intern')._id.toString();
-    marketingInternId = internships.find((i) => i.slug === 'digital-marketing-intern')._id.toString();
+    expect(Number.isNaN(Date.parse(res.body.timestamp))).toBe(false);
   });
 
   afterAll(async () => {
-    await disconnectDatabase();
-    if (mongod) await mongod.stop();
-    // Clean up test uploaded files
-    const entries = await fs.readdir(env.uploadDir).catch(() => []);
-    for (const entry of entries) {
-      if (entry !== '.gitkeep') {
-        await fs.rm(path.join(env.uploadDir, entry), { recursive: true, force: true });
-      }
+  try {
+    // Drop only the uniquely named database created by this test run.
+    if (
+      mongoose.connection.readyState === 1 &&
+      mongoose.connection.name === testDatabaseName
+    ) {
+      await mongoose.connection.db.dropDatabase();
     }
-  });
+  } finally {
+    await disconnectDatabase();
+
+    // Remove only this test run's temporary upload directory.
+    if (testUploadDir) {
+      await fs.rm(testUploadDir, {
+        recursive: true,
+        force: true,
+      });
+    }
+  }
+});
 
   it('1. Registers a new candidate account and hashes password', async () => {
     const res = await request(app).post('/api/auth/register').send({
@@ -205,6 +244,23 @@ describe('Jalify Platform Backend Integration Tests', () => {
     candidateId = profileRes.body.data.candidate._id;
   });
 
+  it('rejects uploads that exceed the configured document size limit', async () => {
+    const oversizedPdf = Buffer.alloc(env.maxUploadSizeMb * 1024 * 1024 + 1);
+    Buffer.from('%PDF-1.4\n').copy(oversizedPdf);
+
+    const res = await request(app)
+      .post('/api/applications/upload-documents')
+      .set('Cookie', candidateCookie)
+      .attach('resume', oversizedPdf, {
+        filename: 'oversized.pdf',
+        contentType: 'application/pdf',
+      });
+
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe('UPLOAD_ERROR');
+    expect(res.body.message).toContain(`${env.maxUploadSizeMb} MB`);
+  });
+
   it('4 & 6. Submits application, generates unique application ID, and prevents duplicate role application', async () => {
     const payload = {
       internshipId: webInternId,
@@ -265,13 +321,14 @@ describe('Jalify Platform Backend Integration Tests', () => {
     expect(res.body.data.application.paymentStatus).toBe('unpaid');
     expect(res.body.data.application.assessmentStatus).toBe('locked');
 
-    // Duplicate same-role application in same drive must be blocked
+    // Repeated submission of the same role and drive retrieves the existing application
     const dupRes = await request(app)
       .post('/api/applications')
       .set('Cookie', candidateCookie)
       .send(payload);
-    expect(dupRes.status).toBe(409);
-    expect(dupRes.body.code).toBe('DUPLICATE_APPLICATION');
+    expect(dupRes.status).toBe(200);
+    expect(dupRes.body.data.resumed).toBe(true);
+    expect(dupRes.body.data.application.applicationId).toBe(applicationIdStr);
 
     // Submit a second role application with waiver request to test webhook & waiver flow
     const marketingRes = await request(app)
@@ -460,16 +517,59 @@ describe('Jalify Platform Backend Integration Tests', () => {
     expect(actualVerify.body.data.application.assessmentStatus).toBe('unlocked');
     expect(actualVerify.body.data.idempotent).toBe(false);
 
-    const repeatedVerify = await request(app)
+    const differentPaymentId = 'pay_test_other_capture';
+    mockRazorpayClient.payments.fetch.mockResolvedValueOnce({
+      id: differentPaymentId,
+      order_id: orderId,
+      amount: 2900,
+      currency: 'INR',
+      status: 'captured',
+    });
+    const differentPaymentSignature = crypto
+      .createHmac('sha256', env.razorpayKeySecret)
+      .update(`${orderId}|${differentPaymentId}`)
+      .digest('hex');
+    const conflictingVerify = await request(app)
       .post('/api/payments/verify')
       .set('Cookie', candidateCookie)
       .send({
         razorpayOrderId: orderId,
-        razorpayPaymentId: paymentId,
-        razorpaySignature: validSignature,
+        razorpayPaymentId: differentPaymentId,
+        razorpaySignature: differentPaymentSignature,
       });
+    expect(conflictingVerify.status).toBe(409);
+    expect(conflictingVerify.body.code).toBe('PAYMENT_ID_MISMATCH');
+
+    mockRazorpayClient.payments.fetch.mockResolvedValue({
+      id: paymentId,
+      order_id: orderId,
+      amount: 2900,
+      currency: 'INR',
+      status: 'captured',
+    });
+    const [repeatedVerify, concurrentVerify] = await Promise.all([
+      request(app)
+        .post('/api/payments/verify')
+        .set('Cookie', candidateCookie)
+        .send({
+          razorpayOrderId: orderId,
+          razorpayPaymentId: paymentId,
+          razorpaySignature: validSignature,
+        }),
+      request(app)
+        .post('/api/payments/verify')
+        .set('Cookie', candidateCookie)
+        .send({
+          razorpayOrderId: orderId,
+          razorpayPaymentId: paymentId,
+          razorpaySignature: validSignature,
+        }),
+    ]);
     expect(repeatedVerify.status).toBe(200);
+    expect(concurrentVerify.status).toBe(200);
     expect(repeatedVerify.body.data.idempotent).toBe(true);
+    expect(concurrentVerify.body.data.idempotent).toBe(true);
+    expect(await Payment.countDocuments({ razorpayPaymentId: paymentId })).toBe(1);
   });
 
   it('9. Processes payment states, failures, captured orders, and duplicate webhooks safely', async () => {
@@ -621,18 +721,46 @@ describe('Jalify Platform Backend Integration Tests', () => {
     expect(appCheck.paymentStatus).toBe('failed');
     expect(appCheck.assessmentStatus).toBe('locked');
 
-    const retryOrderRes = await request(app)
-      .post('/api/payments/create-order')
-      .set('Cookie', candidateCookie)
-      .send({ applicationObjectId: secondApplicationObjectId });
-    const retryOrderId = retryOrderRes.body.data.payment.razorpayOrderId;
+    const capturedPaymentId = 'pay_wh_captured_001';
+    const capturedEvent = {
+      event: 'payment.captured',
+      payload: {
+        payment: {
+          entity: {
+            id: capturedPaymentId,
+            order_id: order2Id,
+            amount: 2900,
+            currency: 'INR',
+            status: 'captured',
+          },
+        },
+      },
+    };
+    const capturedWh = await postWebhook(capturedEvent, 'evt_payment_captured');
+    expect(capturedWh.status).toBe(200);
+    expect(capturedWh.body.data.duplicate).toBe(false);
+    const capturedPayment = await Payment.findOne({ razorpayOrderId: order2Id });
+    expect(capturedPayment.razorpayPaymentId).toBe(capturedPaymentId);
+    expect(capturedPayment.status).toBe('paid');
+    appCheck = await Application.findById(secondApplicationObjectId);
+    expect(appCheck.paymentStatus).toBe('paid');
+    expect(appCheck.assessmentStatus).toBe('unlocked');
+
+    const unknownWh = await postWebhook(
+      { event: 'payment.refunded', payload: { payment: { entity: { order_id: order2Id } } } },
+      'evt_unknown_event'
+    );
+    expect(unknownWh.status).toBe(200);
+    expect(unknownWh.body.data.ignored).toBe(true);
+    appCheck = await Application.findById(secondApplicationObjectId);
+    expect(appCheck.assessmentStatus).toBe('unlocked');
 
     const orderPaidEvent = {
       event: 'order.paid',
       payload: {
         order: {
           entity: {
-            id: retryOrderId,
+            id: order2Id,
             amount: 2900,
             currency: 'INR',
             status: 'paid',
@@ -643,8 +771,8 @@ describe('Jalify Platform Backend Integration Tests', () => {
     mockRazorpayClient.orders.fetchPayments.mockResolvedValueOnce({
       items: [
         {
-          id: 'pay_wh_captured_001',
-          order_id: retryOrderId,
+          id: capturedPaymentId,
+          order_id: order2Id,
           amount: 2900,
           currency: 'INR',
           status: 'captured',
@@ -653,14 +781,43 @@ describe('Jalify Platform Backend Integration Tests', () => {
     });
     const wh1 = await postWebhook(orderPaidEvent, 'evt_order_paid_1001');
     expect(wh1.status).toBe(200);
-    expect(wh1.body.data.duplicate).toBe(false);
+    expect(wh1.body.data.duplicate).toBe(true);
+    const paidPaymentBeforeRetries = await Payment.findOne({ razorpayOrderId: order2Id });
+    const eventCountBeforeRetries = paidPaymentBeforeRetries.processedWebhookEventIds.length;
     appCheck = await Application.findById(secondApplicationObjectId);
     expect(appCheck.paymentStatus).toBe('paid');
     expect(appCheck.assessmentStatus).toBe('unlocked');
 
-    const wh2 = await postWebhook(orderPaidEvent, 'evt_order_paid_replay');
+    const previousNodeEnv = env.nodeEnv;
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      env.nodeEnv = 'development';
+      mockRazorpayClient.orders.fetchPayments.mockRejectedValueOnce(
+        new Error('sensitive payment details and webhook secret')
+      );
+      const failedReconciliation = await postWebhook(orderPaidEvent, 'evt_reconcile_error');
+      expect(failedReconciliation.status).toBe(500);
+      expect(errorSpy).toHaveBeenCalledWith('[Webhook Error] Processing failed.');
+      expect(JSON.stringify(errorSpy.mock.calls)).not.toContain('sensitive payment details');
+    } finally {
+      env.nodeEnv = previousNodeEnv;
+      errorSpy.mockRestore();
+    }
+
+    const [wh2, wh3] = await Promise.all([
+      postWebhook(orderPaidEvent, 'evt_order_paid_1001'),
+      postWebhook(orderPaidEvent, 'evt_order_paid_1001'),
+    ]);
     expect(wh2.status).toBe(200);
+    expect(wh3.status).toBe(200);
     expect(wh2.body.data.duplicate).toBe(true);
+    expect(wh3.body.data.duplicate).toBe(true);
+    expect(await Payment.countDocuments({ razorpayOrderId: order2Id })).toBe(1);
+    const paidPayment = await Payment.findOne({ razorpayOrderId: order2Id });
+    expect(paidPayment.razorpayPaymentId).toBe(capturedPaymentId);
+    expect(paidPayment.processedWebhookEventIds).toHaveLength(eventCountBeforeRetries);
+    expect(paidPayment.processedWebhookEventIds).toContain('evt_payment_captured');
+    expect(paidPayment.processedWebhookEventIds).toContain('evt_order_paid_1001');
   });
 
   it('requires production Razorpay credentials and disables the simulator in production', () => {
@@ -802,6 +959,14 @@ describe('Jalify Platform Backend Integration Tests', () => {
       .set('Cookie', candidate2Cookie);
     expect(resAccess.status).toBe(403);
 
+    // A submitted assessment cannot be restarted or retaken.
+    const retakeAttempt = await request(app)
+      .post('/api/assessments/start')
+      .set('Cookie', candidateCookie)
+      .send({ applicationObjectId });
+    expect(retakeAttempt.status).toBe(409);
+    expect(retakeAttempt.body.code).toBe('ASSESSMENT_ALREADY_COMPLETED');
+
     // Candidate cannot access admin routes
     const adminDashByCandidate = await request(app)
       .get('/api/admin/dashboard')
@@ -827,6 +992,18 @@ describe('Jalify Platform Backend Integration Tests', () => {
       .set('Cookie', adminCookie);
     expect(dashRes.status).toBe(200);
     expect(dashRes.body.data.metrics.totalApplications).toBe(2);
+
+    const detailRes = await request(app)
+      .get(`/api/admin/applications/${applicationObjectId}`)
+      .set('Cookie', adminCookie);
+    expect(detailRes.status).toBe(200);
+    expect(detailRes.body.data.application.applicationId).toBe(applicationIdStr);
+    expect(detailRes.body.data.payments.length).toBeGreaterThan(0);
+    expect(detailRes.body.data.assessment.answers).toBeInstanceOf(Array);
+    expect(detailRes.body.data.assessment.answers.length).toBeGreaterThan(0);
+    expect(detailRes.body.data.assessment.answers[0]).toHaveProperty('questionText');
+    expect(detailRes.body.data.assessment.answers[0]).toHaveProperty('selectedIndex');
+    expect(detailRes.body.data.assessment.answers[0]).toHaveProperty('correctIndex');
 
     const statusRes = await request(app)
       .patch(`/api/admin/applications/${applicationObjectId}/status`)

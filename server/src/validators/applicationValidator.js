@@ -47,12 +47,16 @@ export const applicationSubmissionSchema = z.object({
     availabilityDate: z.string().trim().min(4, 'Expected joining / availability date is required'),
   }),
   consent: z.object({
-    accurateInfo: z.literal(true, { errorMap: () => ({ message: 'Must confirm accuracy of information' }) }),
-    unpaidAcknowledged: z.literal(true, { errorMap: () => ({ message: 'Must acknowledge unpaid internship terms' }) }),
-    durationAcknowledged: z.literal(true, { errorMap: () => ({ message: 'Must acknowledge 3-month duration' }) }),
-    noJobGuaranteeAcknowledged: z.literal(true, { errorMap: () => ({ message: 'Must acknowledge non-guaranteed full-time conversion' }) }),
-    termsAccepted: z.literal(true, { errorMap: () => ({ message: 'Must accept Terms and Privacy Policy' }) }),
-    feePolicyAccepted: z.literal(true, { errorMap: () => ({ message: 'Must acknowledge assessment fee & refund policy' }) }),
+    accurateInfo: z.literal(true, { error: 'Must confirm accuracy of information' }),
+    unpaidAcknowledged: z.literal(true, { error: 'Must acknowledge unpaid internship terms' }),
+    durationAcknowledged: z.literal(true, { error: 'Must acknowledge 3-month duration' }),
+    noJobGuaranteeAcknowledged: z.literal(true, {
+      error: 'Must acknowledge non-guaranteed full-time conversion',
+    }),
+    termsAccepted: z.literal(true, { error: 'Must accept Terms and Privacy Policy' }),
+    feePolicyAccepted: z.literal(true, {
+      error: 'Must acknowledge assessment fee & refund policy',
+    }),
   }),
   feeWaiverRequest: z
     .object({

@@ -1,4 +1,5 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { lazy, Suspense } from 'react';
 import {
   LayoutDashboard,
   FileText,
@@ -15,27 +16,29 @@ import { ProtectedRoute } from './routes/ProtectedRoute';
 import { PublicLayout } from './layouts/PublicLayout';
 import { DashboardLayout } from './layouts/DashboardLayout';
 
-import { LandingPage } from './pages/LandingPage';
-import { LegalPage } from './pages/LegalPage';
-import { LoginPage } from './pages/auth/LoginPage';
-import { RegisterPage } from './pages/auth/RegisterPage';
-import { ForgotPasswordPage } from './pages/auth/ForgotPasswordPage';
-import { ResetPasswordPage } from './pages/auth/ResetPasswordPage';
-import { VerifyEmailPage } from './pages/auth/VerifyEmailPage';
+import { PageLoader } from './components/ui/PageLoader';
 
-import { ApplyPage } from './pages/candidate/ApplyPage';
-import { ApplicationConfirmationPage } from './pages/candidate/ApplicationConfirmationPage';
-import { CandidateDashboardPage } from './pages/candidate/CandidateDashboardPage';
-import { ApplicationDetailPage } from './pages/candidate/ApplicationDetailPage';
-import { CandidateProfilePage } from './pages/candidate/CandidateProfilePage';
-import { AssessmentExamPage } from './pages/candidate/AssessmentExamPage';
-import { AssessmentResultPage } from './pages/candidate/AssessmentResultPage';
+const LandingPage = lazy(() => import('./pages/LandingPage').then((m) => ({ default: m.LandingPage })));
+const LegalPage = lazy(() => import('./pages/LegalPage').then((m) => ({ default: m.LegalPage })));
+const LoginPage = lazy(() => import('./pages/auth/LoginPage').then((m) => ({ default: m.LoginPage })));
+const RegisterPage = lazy(() => import('./pages/auth/RegisterPage').then((m) => ({ default: m.RegisterPage })));
+const ForgotPasswordPage = lazy(() => import('./pages/auth/ForgotPasswordPage').then((m) => ({ default: m.ForgotPasswordPage })));
+const ResetPasswordPage = lazy(() => import('./pages/auth/ResetPasswordPage').then((m) => ({ default: m.ResetPasswordPage })));
+const VerifyEmailPage = lazy(() => import('./pages/auth/VerifyEmailPage').then((m) => ({ default: m.VerifyEmailPage })));
 
-import { AdminOverviewPage } from './pages/admin/AdminOverviewPage';
-import { AdminApplicationsPage } from './pages/admin/AdminApplicationsPage';
-import { AdminPaymentsPage } from './pages/admin/AdminPaymentsPage';
-import { AdminQuestionsPage } from './pages/admin/AdminQuestionsPage';
-import { AdminSettingsPage } from './pages/admin/AdminSettingsPage';
+const ApplyPage = lazy(() => import('./pages/candidate/ApplyPage').then((m) => ({ default: m.ApplyPage })));
+const ApplicationConfirmationPage = lazy(() => import('./pages/candidate/ApplicationConfirmationPage').then((m) => ({ default: m.ApplicationConfirmationPage })));
+const CandidateDashboardPage = lazy(() => import('./pages/candidate/CandidateDashboardPage').then((m) => ({ default: m.CandidateDashboardPage })));
+const ApplicationDetailPage = lazy(() => import('./pages/candidate/ApplicationDetailPage').then((m) => ({ default: m.ApplicationDetailPage })));
+const CandidateProfilePage = lazy(() => import('./pages/candidate/CandidateProfilePage').then((m) => ({ default: m.CandidateProfilePage })));
+const AssessmentExamPage = lazy(() => import('./pages/candidate/AssessmentExamPage').then((m) => ({ default: m.AssessmentExamPage })));
+const AssessmentResultPage = lazy(() => import('./pages/candidate/AssessmentResultPage').then((m) => ({ default: m.AssessmentResultPage })));
+
+const AdminOverviewPage = lazy(() => import('./pages/admin/AdminOverviewPage').then((m) => ({ default: m.AdminOverviewPage })));
+const AdminApplicationsPage = lazy(() => import('./pages/admin/AdminApplicationsPage').then((m) => ({ default: m.AdminApplicationsPage })));
+const AdminPaymentsPage = lazy(() => import('./pages/admin/AdminPaymentsPage').then((m) => ({ default: m.AdminPaymentsPage })));
+const AdminQuestionsPage = lazy(() => import('./pages/admin/AdminQuestionsPage').then((m) => ({ default: m.AdminQuestionsPage })));
+const AdminSettingsPage = lazy(() => import('./pages/admin/AdminSettingsPage').then((m) => ({ default: m.AdminSettingsPage })));
 
 const CANDIDATE_NAV = [
   { to: '/dashboard', label: 'Overview', icon: LayoutDashboard, end: true },
@@ -56,7 +59,8 @@ export function App() {
     <BrowserRouter>
       <PublicConfigProvider>
         <AuthProvider>
-          <Routes>
+          <Suspense fallback={<PageLoader label="Loading page..." />}>
+            <Routes>
             {/* Public Website */}
             <Route element={<PublicLayout />}>
               <Route path="/" element={<LandingPage />} />
@@ -114,7 +118,8 @@ export function App() {
             </Route>
 
             <Route path="*" element={<Navigate to="/" replace />} />
-          </Routes>
+            </Routes>
+          </Suspense>
         </AuthProvider>
       </PublicConfigProvider>
     </BrowserRouter>

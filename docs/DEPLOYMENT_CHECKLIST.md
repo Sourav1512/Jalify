@@ -3,7 +3,8 @@
 Review and complete every item below before moving from Test/Staging to Production:
 
 ## 1. Secrets & Authentication
-- [ ] Replace `JWT_SECRET` with a cryptographically random 64-byte secret.
+- [ ] Set `JWT_SECRET` to at least 32 cryptographically random bytes (64 hexadecimal characters if hex-encoded).
+- [ ] Confirm production startup rejects missing, short, or placeholder `JWT_SECRET` values.
 - [ ] Set `NODE_ENV=production`, `COOKIE_SECURE=true`, and configure `COOKIE_SAME_SITE` appropriately for your domain topology.
 - [ ] Run `npm run bootstrap:admin` with a strong unique admin password, then remove `ADMIN_BOOTSTRAP_PASSWORD` from the runtime environment.
 
@@ -21,8 +22,10 @@ Review and complete every item below before moving from Test/Staging to Producti
 - [ ] Before enabling the new unique active-order index, resolve any existing duplicate `created` payment records for the same application; no data backfill is required for otherwise valid payment records.
 
 ## 4. Email & Private Document Storage
-- [ ] Configure real SMTP credentials (`EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_USER`, `EMAIL_PASSWORD`) and verify SPF/DKIM/DMARC records.
-- [ ] For multi-instance or container deployments, implement the S3 or Cloudinary private-object adapter inside `server/src/services/storageService.js` so resumes are persisted outside ephemeral container filesystems.
+- [ ] Configure real SMTP credentials (`EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_SECURE`, `EMAIL_USER`, `EMAIL_PASSWORD`, and `EMAIL_FROM_ADDRESS`) and verify SPF/DKIM/DMARC records.
+- [ ] Set `STORAGE_DRIVER=s3`, `S3_BUCKET`, `S3_REGION`, `S3_ACCESS_KEY_ID`, and `S3_SECRET_ACCESS_KEY` for production.
+- [ ] Keep the S3 bucket private and use a least-privilege storage identity. Existing local uploads are not migrated automatically; plan and approve any migration separately.
+- [ ] Set Vercel `VITE_API_BASE_URL` to the Render API URL including `/api`.
 
 ## 5. Legal & Compliance Review
 - [ ] Have legal counsel review `client/src/pages/LegalPage.jsx` (Privacy Policy, Terms and Conditions, Refund and Cancellation Policy) and insert official company entity details, address, and grievance contact before launch.

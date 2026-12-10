@@ -62,6 +62,12 @@ const userSchema = new mongoose.Schema(
   }
 );
 
+userSchema.pre('validate', function normalizeEmail() {
+  if (typeof this.email === 'string') {
+    this.email = this.email.trim().toLowerCase();
+  }
+});
+
 userSchema.methods.toSafeJSON = function () {
   return {
     id: this._id.toString(),

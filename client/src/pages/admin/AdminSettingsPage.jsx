@@ -5,7 +5,7 @@ import { Input, Select } from '../../components/ui/Input';
 import { Button } from '../../components/ui/Button';
 import { Alert } from '../../components/ui/Alert';
 import { PageLoader } from '../../components/ui/PageLoader';
-import api, { getApiErrorMessage } from '../../services/api';
+import api, { getApiErrorMessage, getApiUrl } from '../../services/api';
 
 export function AdminSettingsPage() {
   const [drive, setDrive] = useState(null);
@@ -91,27 +91,33 @@ export function AdminSettingsPage() {
           subtitle="Workbooks include Candidates, Applications, Payments, Aptitude Results, Shortlisted Candidates, and Final Selection sheets."
         />
         <div className="flex flex-wrap gap-3 pt-4">
-          <Button variant="secondary" onClick={() => window.open('/api/admin/reports/excel', '_blank')}>
+          <Button variant="secondary" onClick={() => window.open(getApiUrl('/admin/reports/excel'), '_blank')}>
             <Download className="h-4 w-4" />
             Export All Records
           </Button>
           <Button
             variant="secondary"
-            onClick={() => window.open('/api/admin/reports/excel?shortlistedOnly=true', '_blank')}
+            onClick={() =>
+              window.open(getApiUrl('/admin/reports/excel?shortlistedOnly=true'), '_blank')
+            }
           >
             <Download className="h-4 w-4" />
             Export Shortlisted Candidates
           </Button>
           <Button
             variant="secondary"
-            onClick={() => window.open('/api/admin/reports/excel?selectedOnly=true', '_blank')}
+            onClick={() =>
+              window.open(getApiUrl('/admin/reports/excel?selectedOnly=true'), '_blank')
+            }
           >
             <Download className="h-4 w-4" />
             Export Selected Candidates
           </Button>
           <Button
             variant="secondary"
-            onClick={() => window.open('/api/admin/reports/excel?paymentStatus=paid', '_blank')}
+            onClick={() =>
+              window.open(getApiUrl('/admin/reports/excel?paymentStatus=paid'), '_blank')
+            }
           >
             <Download className="h-4 w-4" />
             Export Paid Only

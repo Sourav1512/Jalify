@@ -241,14 +241,58 @@ export const getApplicationDetailAdmin = asyncHandler(async (req, res) => {
 
   const [payments, assessment, recruitment] = await Promise.all([
     Payment.find({ application: application._id }).sort({ createdAt: -1 }),
-    Assessment.findOne({ application: application._id })
-      .select('-questions.selectedOriginalIndex -questions.optionOrder')
-      .sort({ attemptNumber: -1 }),
+    Assessment.findOne({ application: application._id }).sort({ attemptNumber: -1 }),
     Recruitment.findOne({ application: application._id }),
   ]);
 
+  let assessmentDetail = assessment?.toObject?.() || assessment;
+  if (assessmentDetail) {
+    const questionIds = assessmentDetail.questions.map((entry) => entry.questionId);
+    const questions = await Question.find({ _id: { $in: questionIds } });
+    const questionMap = new Map(questions.map((question) => [question._id.toString(), question]));
+
+    assessmentDetail = {
+      ...assessmentDetail,
+      answers: assessmentDetail.questions
+        .slice()
+        .sort((a, b) => a.order - b.order)
+        .map((entry) => {
+          const question = questionMap.get(entry.questionId.toString());
+          const selectedDisplayIndex =
+            entry.selectedOriginalIndex === null || entry.selectedOriginalIndex === undefined
+              ? null
+              : entry.optionOrder.indexOf(entry.selectedOriginalIndex);
+          const correctDisplayIndex =
+            question && Array.isArray(entry.optionOrder)
+              ? entry.optionOrder.indexOf(question.correctOptionIndex)
+              : null;
+
+          return {
+            order: entry.order,
+            questionId: entry.questionId.toString(),
+            category: entry.category,
+            questionText: question?.questionText || '',
+            options: (entry.optionOrder || []).map((originalIndex, displayIndex) => ({
+              index: displayIndex,
+              text: question?.options?.[originalIndex] || '',
+            })),
+            selectedIndex: selectedDisplayIndex === -1 ? null : selectedDisplayIndex,
+            correctIndex: correctDisplayIndex === -1 ? null : correctDisplayIndex,
+            isCorrect:
+              selectedDisplayIndex !== null &&
+              selectedDisplayIndex !== -1 &&
+              correctDisplayIndex !== null &&
+              selectedDisplayIndex === correctDisplayIndex,
+            markedForReview: entry.markedForReview,
+            visited: entry.visited,
+            answeredAt: entry.answeredAt,
+          };
+        }),
+    };
+  }
+
   return sendSuccess(res, {
-    data: { application, payments, assessment, recruitment },
+    data: { application, payments, assessment: assessmentDetail, recruitment },
   });
 });
 
@@ -504,7 +548,7 @@ export const createQuestion = asyncHandler(async (req, res) => {
 
 export const updateQuestion = asyncHandler(async (req, res) => {
   const question = await Question.findByIdAndUpdate(req.params.id, req.body, {
-    new: true,
+    returnDocument: 'after',
     runValidators: true,
   }).select('+correctOptionIndex');
 
@@ -522,7 +566,7 @@ export const deleteQuestion = asyncHandler(async (req, res) => {
   const question = await Question.findByIdAndUpdate(
     req.params.id,
     { isActive: false },
-    { new: true }
+    { returnDocument: 'after' }
   );
   if (!question) {
     throw new AppError('Question not found.', 404, 'QUESTION_NOT_FOUND');
@@ -629,7 +673,7 @@ export const upsertInternshipAdmin = asyncHandler(async (req, res) => {
   const { id } = req.params;
   if (id) {
     const internship = await Internship.findByIdAndUpdate(id, req.body, {
-      new: true,
+      returnDocument: 'after',
       runValidators: true,
     });
     if (!internship) {

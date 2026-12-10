@@ -16,8 +16,9 @@ import { recordAuditLog } from '../services/auditService.js';
 
 export const register = asyncHandler(async (req, res) => {
   const { name, email, password } = req.body;
+  const normalizedEmail = String(email).trim().toLowerCase();
 
-  const existing = await User.findOne({ email });
+  const existing = await User.findOne({ email: normalizedEmail });
   if (existing) {
     throw new AppError('An account with this email address already exists.', 409, 'EMAIL_EXISTS');
   }
@@ -26,15 +27,23 @@ export const register = asyncHandler(async (req, res) => {
   const rawVerificationToken = generateRandomToken(24);
   const tokenHash = sha256(rawVerificationToken);
 
-  const user = await User.create({
-    name,
-    email,
-    passwordHash,
-    role: 'candidate', // Always enforce candidate role on public signup
-    isEmailVerified: false,
-    emailVerificationTokenHash: tokenHash,
-    emailVerificationExpires: new Date(Date.now() + 24 * 60 * 60 * 1000),
-  });
+  let user;
+  try {
+    user = await User.create({
+      name,
+      email: normalizedEmail,
+      passwordHash,
+      role: 'candidate', // Always enforce candidate role on public signup
+      isEmailVerified: false,
+      emailVerificationTokenHash: tokenHash,
+      emailVerificationExpires: new Date(Date.now() + 24 * 60 * 60 * 1000),
+    });
+  } catch (error) {
+    if (error?.code === 11000) {
+      throw new AppError('An account with this email address already exists.', 409, 'EMAIL_EXISTS');
+    }
+    throw error;
+  }
 
   await Candidate.create({
     user: user._id,
@@ -82,7 +91,8 @@ export const register = asyncHandler(async (req, res) => {
 
 export const login = asyncHandler(async (req, res) => {
   const { email, password } = req.body;
-  const user = await User.findOne({ email }).select('+passwordHash');
+  const normalizedEmail = String(email).trim().toLowerCase();
+  const user = await User.findOne({ email: normalizedEmail }).select('+passwordHash');
   if (!user) {
     throw new AppError('Invalid email or password.', 401, 'INVALID_CREDENTIALS');
   }
@@ -177,7 +187,8 @@ export const resendVerification = asyncHandler(async (req, res) => {
 
 export const forgotPassword = asyncHandler(async (req, res) => {
   const { email } = req.body;
-  const user = await User.findOne({ email }).select('+resetPasswordTokenHash +resetPasswordExpires');
+  const normalizedEmail = String(email).trim().toLowerCase();
+  const user = await User.findOne({ email: normalizedEmail }).select('+resetPasswordTokenHash +resetPasswordExpires');
 
   let rawResetToken = null;
   if (user) {

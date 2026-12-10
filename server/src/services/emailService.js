@@ -1,9 +1,9 @@
 import nodemailer from 'nodemailer';
 import { env, isEmailConfigured } from '../config/env.js';
+import { AppError } from '../utils/errors.js';
 import { JALIFY_BRANDING } from '../../../shared/branding.js';
 
 let cachedTransporter = null;
-const sentEmailLog = [];
 
 function getTransporter() {
   if (cachedTransporter) return cachedTransporter;
@@ -18,12 +18,26 @@ function getTransporter() {
       },
     });
   } else {
-    // Safe fallback when SMTP is not configured in dev/test
+    if (env.nodeEnv === 'production') {
+      throw new AppError('Email delivery is unavailable.', 503, 'EMAIL_DELIVERY_FAILED');
+    }
     cachedTransporter = nodemailer.createTransport({
       jsonTransport: true,
     });
   }
   return cachedTransporter;
+}
+
+export async function verifyEmailTransport() {
+  if (env.nodeEnv !== 'production') return;
+  if (!isEmailConfigured()) {
+    throw new Error('Production SMTP configuration is required.');
+  }
+  try {
+    await getTransporter().verify();
+  } catch {
+    throw new Error('Production SMTP connection or credentials validation failed.');
+  }
 }
 
 function wrapHtmlTemplate({ title, preheader, bodyHtml }) {
@@ -66,6 +80,10 @@ function wrapHtmlTemplate({ title, preheader, bodyHtml }) {
 }
 
 export async function sendEmail({ to, subject, text, html, preheader }) {
+  if (env.nodeEnv === 'production' && !isEmailConfigured()) {
+    throw new AppError('Email delivery is unavailable.', 503, 'EMAIL_DELIVERY_FAILED');
+  }
+
   try {
     const transporter = getTransporter();
     const info = await transporter.sendMail({
@@ -76,31 +94,13 @@ export async function sendEmail({ to, subject, text, html, preheader }) {
       html: wrapHtmlTemplate({ title: subject, preheader: preheader || subject, bodyHtml: html }),
     });
 
-    const record = {
-      to,
-      subject,
-      text,
-      messageId: info.messageId,
-      configuredSmtp: isEmailConfigured(),
-      sentAt: new Date(),
-    };
-    sentEmailLog.push(record);
-    if (sentEmailLog.length > 100) sentEmailLog.shift();
-
-    if (!isEmailConfigured() && env.nodeEnv === 'development') {
-      console.log(`[Email Fallback] To: ${to} | Subject: ${subject}`);
-    }
-
     return { delivered: true, simulated: !isEmailConfigured(), messageId: info.messageId };
-  } catch (err) {
-    // Graceful error handling: never lose an application or payment due to SMTP outage
-    console.error('[Email Delivery Error]', err.message);
-    return { delivered: false, error: err.message };
+  } catch {
+    if (env.nodeEnv === 'production') {
+      throw new AppError('Email delivery is temporarily unavailable.', 503, 'EMAIL_DELIVERY_FAILED');
+    }
+    return { delivered: false, error: 'Email delivery failed.' };
   }
-}
-
-export function getRecentEmailLog() {
-  return [...sentEmailLog];
 }
 
 export const emailTemplates = {

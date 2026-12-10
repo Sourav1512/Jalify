@@ -37,6 +37,7 @@ export function ApplyPage() {
   const [uploadingDocs, setUploadingDocs] = useState(false);
   const [error, setError] = useState('');
   const [uploadSuccess, setUploadSuccess] = useState('');
+  const [existingApplication, setExistingApplication] = useState(null);
 
   const [internshipId, setInternshipId] = useState(searchParams.get('role') || '');
   const [personalInfo, setPersonalInfo] = useState({
@@ -130,8 +131,18 @@ export function ApplyPage() {
             setDocuments(c.documents);
           }
         }
+        const applicationRes = await api.get('/applications/me');
+        const applications = applicationRes.data?.data?.applications || [];
+        if (mounted) {
+          const existing = applications.find(
+            (application) =>
+              application.internship?._id === internshipId ||
+              application.internship?.toString() === internshipId
+          );
+          if (existing) setExistingApplication(existing);
+        }
       } catch {
-        // Ignore initial prefill error
+        // Profile and existing-application loading failures are handled by the page state.
       } finally {
         if (mounted) setLoadingProfile(false);
       }
@@ -139,7 +150,7 @@ export function ApplyPage() {
     return () => {
       mounted = false;
     };
-  }, [user]);
+  }, [user, internshipId]);
 
   if (configLoading || loadingProfile) {
     return <PageLoader label="Preparing application form..." />;
@@ -324,6 +335,21 @@ export function ApplyPage() {
       </div>
 
       {error && <Alert variant="error">{error}</Alert>}
+      {existingApplication && (
+        <Alert variant="info">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <span>
+              You already have application <strong>{existingApplication.applicationId}</strong> ({existingApplication.status}). Your details are preserved.
+            </span>
+            <Link
+              to={`/applications/${existingApplication.applicationId}`}
+              className="font-semibold text-[#315EAA] underline whitespace-nowrap"
+            >
+              Continue / View Application
+            </Link>
+          </div>
+        </Alert>
+      )}
 
       <Card>
         <form onSubmit={handleSubmitApplication} className="space-y-6">

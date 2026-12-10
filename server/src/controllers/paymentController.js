@@ -60,15 +60,19 @@ export const reportFailure = asyncHandler(async (req, res) => {
 
 export const handleWebhook = asyncHandler(async (req, res) => {
   const signature = req.headers['x-razorpay-signature'];
-  const rawBody = req.rawBody || req.body;
+  const rawBody = req.rawBody;
 
   if (!signature) {
     throw new AppError('Missing Razorpay webhook signature header.', 400, 'MISSING_SIGNATURE');
+  }
+  if (!Buffer.isBuffer(rawBody)) {
+    throw new AppError('Webhook raw request body is unavailable.', 400, 'MISSING_RAW_BODY');
   }
 
   const result = await processRazorpayWebhook({
     rawBody,
     signature,
+    eventIdHeader: req.headers['x-razorpay-event-id'],
   });
 
   return sendSuccess(res, {

@@ -112,21 +112,13 @@ export const submitApplication = asyncHandler(async (req, res) => {
     throw new AppError('Please upload your Resume (PDF) before submitting your application.', 400, 'RESUME_REQUIRED');
   }
 
-  // Prevent accidental duplicate application for same drive and role
-  const existingDuplicate = await Application.findOne({
+  // Reuse an existing application instead of creating a duplicate or returning an unexplained 409.
+  const existingApplication = await Application.findOne({
     candidate: candidate._id,
     drive: drive._id,
     internship: internship._id,
     status: { $ne: 'Withdrawn' },
   });
-
-  if (existingDuplicate) {
-    throw new AppError(
-      `You already have an active application (${existingDuplicate.applicationId}) for ${internship.title} in this drive.`,
-      409,
-      'DUPLICATE_APPLICATION'
-    );
-  }
 
   // Update candidate master profile
   candidate.personalInfo = {
@@ -144,6 +136,55 @@ export const submitApplication = asyncHandler(async (req, res) => {
   candidate.profileCompletion = computeProfileCompletion(candidate);
   await candidate.save();
 
+  const waiverRequested = Boolean(feeWaiverRequest?.requested && drive.freeWaiverEnabled);
+  if (waiverRequested && (!feeWaiverRequest.reason || feeWaiverRequest.reason.trim().length < 10)) {
+    throw new AppError(
+      'Please provide a brief reason (at least 10 characters) when requesting an assessment fee waiver.',
+      400,
+      'WAIVER_REASON_REQUIRED'
+    );
+  }
+
+  if (existingApplication) {
+    const editableStatuses = ['Draft', 'Submitted', 'Payment Pending', 'Assessment Pending'];
+    if (editableStatuses.includes(existingApplication.status)) {
+      existingApplication.status =
+        existingApplication.status === 'Draft' ? 'Payment Pending' : existingApplication.status;
+      existingApplication.feeWaiverRequest = waiverRequested
+        ? {
+            requested: true,
+            reason: feeWaiverRequest.reason.trim(),
+            status: 'pending',
+          }
+        : { requested: false, status: 'none' };
+      existingApplication.consent = {
+        ...consent,
+        consentedAt: existingApplication.consent?.consentedAt || new Date(),
+        policyVersion: JALIFY_BRANDING.policyVersion,
+      };
+      existingApplication.snapshot = {
+        personalInfo: candidate.personalInfo,
+        educationalInfo: candidate.educationalInfo,
+        professionalInfo: candidate.professionalInfo,
+        documents: candidate.documents,
+      };
+      await existingApplication.save();
+    }
+
+    const resumed = await Application.findById(existingApplication._id)
+      .populate('internship', 'title department duration workMode stipendDisclosure')
+      .populate('drive', 'name code assessmentFeeINR freeWaiverEnabled assessmentConfig');
+
+    return sendSuccess(res, {
+      statusCode: 200,
+      message: `Existing application ${existingApplication.applicationId} retrieved; no duplicate was created.`,
+      data: {
+        application: resumed,
+        resumed: true,
+      },
+    });
+  }
+
   // Generate unique application ID
   let applicationId;
   for (let attempt = 0; attempt < 5; attempt++) {
@@ -158,44 +199,57 @@ export const submitApplication = asyncHandler(async (req, res) => {
     throw new AppError('Unable to generate unique application ID. Please retry.', 500, 'ID_GENERATION_FAILED');
   }
 
-  const waiverRequested = Boolean(feeWaiverRequest?.requested && drive.freeWaiverEnabled);
-  if (waiverRequested && (!feeWaiverRequest.reason || feeWaiverRequest.reason.trim().length < 10)) {
-    throw new AppError(
-      'Please provide a brief reason (at least 10 characters) when requesting an assessment fee waiver.',
-      400,
-      'WAIVER_REASON_REQUIRED'
-    );
+  let application;
+  try {
+    application = await Application.create({
+      applicationId,
+      user: req.user._id,
+      candidate: candidate._id,
+      internship: internship._id,
+      drive: drive._id,
+      status: 'Payment Pending',
+      paymentStatus: 'unpaid',
+      assessmentStatus: 'locked',
+      feeWaiverRequest: waiverRequested
+        ? {
+            requested: true,
+            reason: feeWaiverRequest.reason.trim(),
+            status: 'pending',
+          }
+        : { requested: false, status: 'none' },
+      consent: {
+        ...consent,
+        consentedAt: new Date(),
+        policyVersion: JALIFY_BRANDING.policyVersion,
+      },
+      snapshot: {
+        personalInfo: candidate.personalInfo,
+        educationalInfo: candidate.educationalInfo,
+        professionalInfo: candidate.professionalInfo,
+        documents: candidate.documents,
+      },
+      submittedAt: new Date(),
+    });
+  } catch (error) {
+    if (error?.code === 11000) {
+      const concurrentApplication = await Application.findOne({
+        candidate: candidate._id,
+        drive: drive._id,
+        internship: internship._id,
+        status: { $ne: 'Withdrawn' },
+      })
+        .populate('internship', 'title department duration workMode stipendDisclosure')
+        .populate('drive', 'name code assessmentFeeINR freeWaiverEnabled assessmentConfig');
+      if (concurrentApplication) {
+        return sendSuccess(res, {
+          statusCode: 200,
+          message: `Existing application ${concurrentApplication.applicationId} retrieved; no duplicate was created.`,
+          data: { application: concurrentApplication, resumed: true },
+        });
+      }
+    }
+    throw error;
   }
-
-  const application = await Application.create({
-    applicationId,
-    user: req.user._id,
-    candidate: candidate._id,
-    internship: internship._id,
-    drive: drive._id,
-    status: 'Payment Pending',
-    paymentStatus: 'unpaid',
-    assessmentStatus: 'locked',
-    feeWaiverRequest: waiverRequested
-      ? {
-          requested: true,
-          reason: feeWaiverRequest.reason.trim(),
-          status: 'pending',
-        }
-      : { requested: false, status: 'none' },
-    consent: {
-      ...consent,
-      consentedAt: new Date(),
-      policyVersion: JALIFY_BRANDING.policyVersion,
-    },
-    snapshot: {
-      personalInfo: candidate.personalInfo,
-      educationalInfo: candidate.educationalInfo,
-      professionalInfo: candidate.professionalInfo,
-      documents: candidate.documents,
-    },
-    submittedAt: new Date(),
-  });
 
   await Recruitment.create({
     application: application._id,

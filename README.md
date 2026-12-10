@@ -85,7 +85,7 @@ jalify/
 ## Setup & Installation
 
 ### 1. Prerequisites
-- Node.js 20+ (verified on Node `v26.13.1`)
+- Node.js 20.19+ (verified on Node `v26.13.1`)
 - MongoDB 7+ (local `mongod` or MongoDB Atlas URI; for local evaluation without `mongod`, you can set `USE_IN_MEMORY_DB=true` in `server/.env`)
 
 ### 2. Install Dependencies
@@ -98,10 +98,12 @@ npm run install:all
 Copy `.env.example` to `server/.env` and fill in your credentials:
 - `MONGODB_URI`: MongoDB connection string (or `USE_IN_MEMORY_DB=true` for temporary local evaluation)
 - `JWT_SECRET`: Long random string (32+ chars)
-- `CLIENT_URL` / `API_BASE_URL`: Frontend & Backend URLs (`http://localhost:5173` and `http://localhost:5000` locally)
+- `CLIENT_URL`: Frontend origin used for CORS and verification links (`http://localhost:5173` locally)
+- `VITE_API_BASE_URL`: Set in `client/.env` for direct API access; local development can omit it and use the Vite `/api` proxy. Production Vercel builds require the Render API URL ending in `/api`.
 - `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`: Razorpay Test Mode keys (`rzp_test_...`)
 - `PAYMENT_SIMULATOR_ENABLED`: Keep `false` when using Razorpay. Set `true` only for local development/test without gateway credentials.
-- `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_USER`, `EMAIL_PASSWORD`: SMTP credentials (uses safe JSON fallback in dev when unconfigured)
+- `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_SECURE`, `EMAIL_USER`, `EMAIL_PASSWORD`, `EMAIL_FROM_ADDRESS`: SMTP credentials (JSON fallback is development/test only; production requires verified SMTP)
+- `STORAGE_DRIVER`: Use `local` for development and `s3` with bucket, region, and credentials for production document storage
 - `ADMIN_BOOTSTRAP_NAME`, `ADMIN_BOOTSTRAP_EMAIL`, `ADMIN_BOOTSTRAP_PASSWORD`: Used only by the admin bootstrap script
 
 ### Razorpay Test-Mode Setup

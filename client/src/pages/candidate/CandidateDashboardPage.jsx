@@ -15,7 +15,7 @@ import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Alert } from '../../components/ui/Alert';
 import { PageLoader } from '../../components/ui/PageLoader';
-import api, { getApiErrorMessage } from '../../services/api';
+import api, { getApiErrorMessage, getApiUrl } from '../../services/api';
 
 const TRACKER_STAGES = [
   'Submitted',
@@ -157,7 +157,9 @@ export function CandidateDashboardPage() {
           <div className="mt-1 text-xs text-[#687385]">
             {candidate?.documents?.resume?.documentId ? (
               <a
-                href={`/api/candidate/documents/${candidate._id}/${candidate.documents.resume.documentId}`}
+                href={getApiUrl(
+                  `/candidate/documents/${candidate._id}/${candidate.documents.resume.documentId}`
+                )}
                 target="_blank"
                 rel="noreferrer"
                 className="text-[#315EAA] hover:underline"

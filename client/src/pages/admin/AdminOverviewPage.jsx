@@ -15,7 +15,7 @@ import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { Alert } from '../../components/ui/Alert';
 import { PageLoader } from '../../components/ui/PageLoader';
-import api, { getApiErrorMessage } from '../../services/api';
+import api, { getApiErrorMessage, getApiUrl } from '../../services/api';
 
 export function AdminOverviewPage() {
   const [data, setData] = useState(null);
@@ -36,7 +36,7 @@ export function AdminOverviewPage() {
   }, []);
 
   const handleDownloadAllExcel = () => {
-    window.open('/api/admin/reports/excel', '_blank');
+    window.open(getApiUrl('/admin/reports/excel'), '_blank');
   };
 
   if (loading) return <PageLoader label="Loading recruitment analytics..." />;
