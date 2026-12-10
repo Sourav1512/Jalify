@@ -27,13 +27,9 @@ export const env = {
   cookieSecure: process.env.COOKIE_SECURE === 'true' || process.env.NODE_ENV === 'production',
   cookieSameSite: process.env.COOKIE_SAME_SITE || 'lax',
 
-  emailHost: process.env.EMAIL_HOST || '',
-  emailPort: Number(process.env.EMAIL_PORT || 587),
-  emailSecure: process.env.EMAIL_SECURE === 'true',
-  emailUser: process.env.EMAIL_USER || '',
-  emailPassword: process.env.EMAIL_PASSWORD || '',
+  resendApiKey: process.env.RESEND_API_KEY?.trim() || '',
   emailFromName: process.env.EMAIL_FROM_NAME || 'Jalify Recruitment',
-  emailFromAddress: process.env.EMAIL_FROM_ADDRESS || 'careers@jalify.example',
+  emailFromAddress: 'onboarding@resend.dev',
 
   razorpayKeyId: (process.env.RAZORPAY_KEY_ID || '').trim(),
   razorpayKeySecret: (process.env.RAZORPAY_KEY_SECRET || '').trim(),
@@ -64,23 +60,8 @@ function isWeakProductionJwtSecret(secret) {
 }
 
 export function isEmailConfigured(configuration = env) {
-  const fromAddress = String(configuration.emailFromAddress || '').trim();
-  const hasPlaceholder = (value) =>
-    !value ||
-    /(?:replace[_ -]?with|example\.(?:com|org|net)|\.example\b|your[_ -]?)/i.test(
-      String(value)
-    );
-
-  return Boolean(
-    configuration.emailHost &&
-      configuration.emailUser &&
-      configuration.emailPassword &&
-      /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(fromAddress) &&
-      !hasPlaceholder(configuration.emailHost) &&
-      !hasPlaceholder(configuration.emailUser) &&
-      !hasPlaceholder(configuration.emailPassword) &&
-      !hasPlaceholder(fromAddress)
-  );
+  const apiKey = String(configuration.resendApiKey || '').trim();
+  return Boolean(apiKey && !/(?:replace[_ -]?with|your[_ -]?)/i.test(apiKey));
 }
 
 export function validateProductionConfiguration(configuration = env) {
@@ -104,7 +85,7 @@ export function validateProductionConfiguration(configuration = env) {
     missing.push('a public HTTPS CLIENT_URL');
   }
   if (!isEmailConfigured(configuration)) {
-    missing.push('valid SMTP credentials and a non-placeholder EMAIL_FROM_ADDRESS');
+    missing.push('a valid RESEND_API_KEY');
   }
 
   let hasInsecureS3Endpoint = false;

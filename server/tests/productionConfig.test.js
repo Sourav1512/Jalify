@@ -2,12 +2,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { env, validateProductionConfiguration } from '../src/config/env.js';
 import { saveUploadedFile, readStoredFile } from '../src/services/storageService.js';
 import { sendEmail, verifyEmailTransport } from '../src/services/emailService.js';
+import { JALIFY_BRANDING } from '../../shared/branding.js';
 
 const mocks = vi.hoisted(() => ({
   s3Send: vi.fn(),
-  createTransport: vi.fn(),
-  verifyTransport: vi.fn(),
-  sendMail: vi.fn(),
 }));
 
 vi.mock('@aws-sdk/client-s3', () => ({
@@ -28,25 +26,13 @@ vi.mock('@aws-sdk/client-s3', () => ({
   },
 }));
 
-vi.mock('nodemailer', () => ({
-  default: {
-    createTransport: (...args) => {
-      mocks.createTransport(...args);
-      return { sendMail: mocks.sendMail, verify: mocks.verifyTransport };
-    },
-  },
-}));
-
 const originalEnv = { ...env };
 const productionConfig = {
   ...env,
   nodeEnv: 'production',
   jwtSecret: 'a'.repeat(64),
   clientUrl: 'https://jalify.example.test',
-  emailHost: 'smtp.mailprovider.test',
-  emailUser: 'mailer',
-  emailPassword: 'configured-smtp-password',
-  emailFromAddress: 'notifications@jalify.test',
+  resendApiKey: 're_test-api-key',
   storageDriver: 's3',
   s3Bucket: 'jalify-private-documents',
   s3Region: 'ap-south-1',
@@ -58,14 +44,12 @@ const productionConfig = {
 afterEach(() => {
   Object.assign(env, originalEnv);
   mocks.s3Send.mockReset();
-  mocks.createTransport.mockReset();
-  mocks.verifyTransport.mockReset();
-  mocks.sendMail.mockReset();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
 describe('production configuration', () => {
-  it('accepts strong JWT, SMTP, and durable S3 configuration', () => {
+  it('accepts strong JWT, Resend, and durable S3 configuration', () => {
     expect(() => validateProductionConfiguration(productionConfig)).not.toThrow();
   });
 
@@ -79,14 +63,14 @@ describe('production configuration', () => {
     ).toThrow('JWT_SECRET');
   });
 
-  it('rejects missing SMTP credentials and local-only production storage', () => {
+  it('rejects a missing Resend API key and local-only production storage', () => {
     expect(() =>
       validateProductionConfiguration({
         ...productionConfig,
-        emailPassword: '',
+        resendApiKey: '',
         storageDriver: 'local',
       })
-    ).toThrow(/SMTP credentials.*STORAGE_DRIVER=s3/);
+    ).toThrow(/RESEND_API_KEY.*STORAGE_DRIVER=s3/);
   });
 });
 
@@ -123,17 +107,14 @@ describe('S3 document storage', () => {
 });
 
 describe('production email delivery', () => {
-  it('does not use the development fallback or report success when SMTP is unavailable', async () => {
-    Object.assign(env, productionConfig, {
-      emailHost: '',
-      emailUser: '',
-      emailPassword: '',
-      emailFromAddress: '',
-    });
+  it('requires Resend configuration without sending a startup test email', async () => {
+    Object.assign(env, productionConfig, { resendApiKey: '' });
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
 
     await expect(
       verifyEmailTransport()
-    ).rejects.toThrow('Production SMTP configuration is required.');
+    ).rejects.toThrow('Production Resend configuration is required.');
     await expect(
       sendEmail({
         to: 'candidate@example.test',
@@ -142,17 +123,57 @@ describe('production email delivery', () => {
         html: '<p>Verification</p>',
       })
     ).rejects.toMatchObject({ code: 'EMAIL_DELIVERY_FAILED' });
-    expect(mocks.createTransport).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('returns a sanitized error when configured SMTP delivery fails', async () => {
+  it('sends email through Resend and preserves the response shape', async () => {
     Object.assign(env, productionConfig);
-    mocks.verifyTransport.mockResolvedValue(undefined);
-    mocks.sendMail.mockRejectedValue(new Error('SMTP error containing configured credentials'));
-    const errorLog = vi.spyOn(console, 'error');
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ id: 'resend-message-id' }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
 
     await expect(verifyEmailTransport()).resolves.toBeUndefined();
-    expect(mocks.verifyTransport).toHaveBeenCalledOnce();
+    expect(fetchMock).not.toHaveBeenCalled();
+    await expect(
+      sendEmail({
+        to: 'candidate@example.test',
+        subject: 'Verification',
+        text: 'Sensitive verification token',
+        html: '<p>Verification</p>',
+      })
+    ).resolves.toEqual({
+      delivered: true,
+      simulated: false,
+      messageId: 'resend-message-id',
+    });
+    const requestBody = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://api.resend.com/emails',
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({
+          Authorization: `Bearer ${productionConfig.resendApiKey}`,
+        }),
+      })
+    );
+    expect(requestBody).toMatchObject({
+      from: `"${productionConfig.emailFromName}" <onboarding@resend.dev>`,
+      to: 'candidate@example.test',
+      subject: `[${JALIFY_BRANDING.companyName}] Verification`,
+      text: 'Sensitive verification token',
+      html: expect.stringContaining('<!doctype html>'),
+    });
+    expect(requestBody.html).toContain('<p>Verification</p>');
+  });
+
+  it('returns a sanitized error when configured Resend delivery fails', async () => {
+    Object.assign(env, productionConfig);
+    const fetchMock = vi.fn().mockResolvedValue({ ok: false });
+    vi.stubGlobal('fetch', fetchMock);
+    const errorLog = vi.spyOn(console, 'error');
+
     await expect(
       sendEmail({
         to: 'candidate@example.test',
