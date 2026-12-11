@@ -102,7 +102,7 @@ Copy `.env.example` to `server/.env` and fill in your credentials:
 - `VITE_API_BASE_URL`: Set in `client/.env` for direct API access; local development can omit it and use the Vite `/api` proxy. Production Vercel builds require the Render API URL ending in `/api`.
 - `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`: Razorpay Test Mode keys (`rzp_test_...`)
 - `PAYMENT_SIMULATOR_ENABLED`: Keep `false` when using Razorpay. Set `true` only for local development/test without gateway credentials.
-- `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_SECURE`, `EMAIL_USER`, `EMAIL_PASSWORD`, `EMAIL_FROM_ADDRESS`: SMTP credentials (JSON fallback is development/test only; production requires verified SMTP)
+- `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `EMAIL_FROM_ADDRESS`: Gmail SMTP settings; `EMAIL_FROM_NAME` optionally controls the sender display name. Delivery is simulated when SMTP is unconfigured outside production. Gmail SMTP is for personal testing only and is not production-delivery verification.
 - `STORAGE_DRIVER`: Use `local` for development and `s3` with bucket, region, and credentials for production document storage
 - `ADMIN_BOOTSTRAP_NAME`, `ADMIN_BOOTSTRAP_EMAIL`, `ADMIN_BOOTSTRAP_PASSWORD`: Used only by the admin bootstrap script
 

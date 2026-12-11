@@ -22,7 +22,8 @@ Review and complete every item below before moving from Test/Staging to Producti
 - [ ] Before enabling the new unique active-order index, resolve any existing duplicate `created` payment records for the same application; no data backfill is required for otherwise valid payment records.
 
 ## 4. Email & Private Document Storage
-- [ ] Configure real SMTP credentials (`EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_SECURE`, `EMAIL_USER`, `EMAIL_PASSWORD`, and `EMAIL_FROM_ADDRESS`) and verify SPF/DKIM/DMARC records.
+- [ ] Gmail SMTP is currently intended for personal testing only; production email delivery and deliverability are not verified. Do not treat this configuration as approval to enable public candidate onboarding.
+- [ ] For an eventual production mail setup, configure and validate `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, and `EMAIL_FROM_ADDRESS`, then verify provider policy and domain deliverability.
 - [ ] Set `STORAGE_DRIVER=s3`, `S3_BUCKET`, `S3_REGION`, `S3_ACCESS_KEY_ID`, and `S3_SECRET_ACCESS_KEY` for production.
 - [ ] Keep the S3 bucket private and use a least-privilege storage identity. Existing local uploads are not migrated automatically; plan and approve any migration separately.
 - [ ] Set Vercel `VITE_API_BASE_URL` to the Render API URL including `/api`.

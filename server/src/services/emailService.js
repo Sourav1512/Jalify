@@ -1,3 +1,4 @@
+import nodemailer from 'nodemailer';
 import { env, isEmailConfigured } from '../config/env.js';
 import { AppError } from '../utils/errors.js';
 import { JALIFY_BRANDING } from '../../../shared/branding.js';
@@ -5,7 +6,7 @@ import { JALIFY_BRANDING } from '../../../shared/branding.js';
 export async function verifyEmailTransport() {
   if (env.nodeEnv !== 'production') return;
   if (!isEmailConfigured()) {
-    throw new Error('Production Resend configuration is required.');
+    throw new Error('Production SMTP configuration is required.');
   }
 }
 
@@ -58,24 +59,24 @@ export async function sendEmail({ to, subject, text, html, preheader }) {
   }
 
   try {
-    const response = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${env.resendApiKey}`,
-        'Content-Type': 'application/json',
+    const transporter = nodemailer.createTransport({
+      host: env.smtpHost,
+      port: env.smtpPort,
+      secure: env.smtpSecure,
+      auth: {
+        user: env.smtpUser,
+        pass: env.smtpPass,
       },
-      body: JSON.stringify({
-        from: `"${env.emailFromName}" <${env.emailFromAddress}>`,
-        to,
-        subject: `[${JALIFY_BRANDING.companyName}] ${subject}`,
-        text,
-        html: wrapHtmlTemplate({ title: subject, preheader: preheader || subject, bodyHtml: html }),
-      }),
     });
-    if (!response.ok) throw new Error('Resend request failed.');
-    const result = await response.json();
+    const result = await transporter.sendMail({
+      from: `"${env.emailFromName}" <${env.emailFromAddress}>`,
+      to,
+      subject: `[${JALIFY_BRANDING.companyName}] ${subject}`,
+      text,
+      html: wrapHtmlTemplate({ title: subject, preheader: preheader || subject, bodyHtml: html }),
+    });
 
-    return { delivered: true, simulated: false, messageId: result.id };
+    return { delivered: true, simulated: false, messageId: result.messageId };
   } catch {
     if (env.nodeEnv === 'production') {
       throw new AppError('Email delivery is temporarily unavailable.', 503, 'EMAIL_DELIVERY_FAILED');

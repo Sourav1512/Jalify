@@ -27,9 +27,18 @@ export const env = {
   cookieSecure: process.env.COOKIE_SECURE === 'true' || process.env.NODE_ENV === 'production',
   cookieSameSite: process.env.COOKIE_SAME_SITE || 'lax',
 
-  resendApiKey: process.env.RESEND_API_KEY?.trim() || '',
+  smtpHost: process.env.SMTP_HOST?.trim() || '',
+  smtpPort: Number(process.env.SMTP_PORT || 0),
+  smtpSecure:
+    process.env.SMTP_SECURE === 'true'
+      ? true
+      : process.env.SMTP_SECURE === 'false'
+        ? false
+        : null,
+  smtpUser: process.env.SMTP_USER?.trim() || '',
+  smtpPass: process.env.SMTP_PASS || '',
   emailFromName: process.env.EMAIL_FROM_NAME || 'Jalify Recruitment',
-  emailFromAddress: 'onboarding@resend.dev',
+  emailFromAddress: process.env.EMAIL_FROM_ADDRESS?.trim() || '',
 
   razorpayKeyId: (process.env.RAZORPAY_KEY_ID || '').trim(),
   razorpayKeySecret: (process.env.RAZORPAY_KEY_SECRET || '').trim(),
@@ -60,8 +69,26 @@ function isWeakProductionJwtSecret(secret) {
 }
 
 export function isEmailConfigured(configuration = env) {
-  const apiKey = String(configuration.resendApiKey || '').trim();
-  return Boolean(apiKey && !/(?:replace[_ -]?with|your[_ -]?)/i.test(apiKey));
+  const smtpHost = String(configuration.smtpHost || '').trim();
+  const smtpUser = String(configuration.smtpUser || '').trim();
+  const smtpPass = String(configuration.smtpPass || '');
+  const emailFromAddress = String(configuration.emailFromAddress || '').trim();
+  const placeholderPattern = /(?:replace[_ -]?with|your[_ -]?)/i;
+
+  return Boolean(
+    smtpHost &&
+      !/\s/.test(smtpHost) &&
+      !placeholderPattern.test(smtpHost) &&
+      Number.isInteger(configuration.smtpPort) &&
+      configuration.smtpPort >= 1 &&
+      configuration.smtpPort <= 65535 &&
+      typeof configuration.smtpSecure === 'boolean' &&
+      smtpUser &&
+      !placeholderPattern.test(smtpUser) &&
+      smtpPass.trim() &&
+      !placeholderPattern.test(smtpPass) &&
+      /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailFromAddress)
+  );
 }
 
 export function validateProductionConfiguration(configuration = env) {
@@ -85,7 +112,9 @@ export function validateProductionConfiguration(configuration = env) {
     missing.push('a public HTTPS CLIENT_URL');
   }
   if (!isEmailConfigured(configuration)) {
-    missing.push('a valid RESEND_API_KEY');
+    missing.push(
+      'valid SMTP_HOST, SMTP_PORT, SMTP_SECURE, SMTP_USER, SMTP_PASS, and EMAIL_FROM_ADDRESS'
+    );
   }
 
   let hasInsecureS3Endpoint = false;
