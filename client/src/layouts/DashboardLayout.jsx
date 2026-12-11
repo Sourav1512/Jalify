@@ -7,12 +7,18 @@ import { useAuth } from '../context/AuthContext';
 
 export function DashboardLayout({ title, subtitle, navItems = [] }) {
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [logoutError, setLogoutError] = useState('');
   const { user, logout } = useAuth();
   const navigate = useNavigate();
 
   const handleLogout = async () => {
-    await logout();
-    navigate('/login');
+    setLogoutError('');
+    try {
+      await logout();
+      navigate('/login');
+    } catch {
+      setLogoutError('Could not log out. Check your connection and try again.');
+    }
   };
 
   const renderNav = (onNavigate) => (
@@ -79,6 +85,12 @@ export function DashboardLayout({ title, subtitle, navItems = [] }) {
           </div>
         </div>
       </header>
+
+      {logoutError && (
+        <p role="alert" className="mx-auto mt-4 max-w-7xl px-4 text-sm text-[#C81E1E]">
+          {logoutError}
+        </p>
+      )}
 
       <div className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 flex gap-6">
         <aside className="hidden lg:block w-60 shrink-0">

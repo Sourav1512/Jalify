@@ -11,6 +11,19 @@ import { createNotification } from '../services/notificationService.js';
 import { recordAuditLog } from '../services/auditService.js';
 import { JALIFY_BRANDING } from '../../../shared/branding.js';
 
+function mergeNonEmptyFields(existing, submitted) {
+  const current = existing?.toObject?.() || existing || {};
+  const nonEmptySubmitted = Object.fromEntries(
+    Object.entries(submitted || {}).filter(([, value]) => {
+      if (value === undefined || value === null) return false;
+      if (typeof value === 'string' && !value.trim()) return false;
+      if (Array.isArray(value) && value.length === 0) return false;
+      return true;
+    })
+  );
+  return { ...current, ...nonEmptySubmitted };
+}
+
 export const uploadDocuments = asyncHandler(async (req, res) => {
   let candidate = await Candidate.findOne({ user: req.user._id });
   if (!candidate) {
@@ -122,17 +135,17 @@ export const submitApplication = asyncHandler(async (req, res) => {
 
   // Update candidate master profile
   candidate.personalInfo = {
-    ...personalInfo,
+    ...mergeNonEmptyFields(candidate.personalInfo, personalInfo),
     email: req.user.email,
   };
-  candidate.educationalInfo = {
+  candidate.educationalInfo = mergeNonEmptyFields(candidate.educationalInfo, {
     ...educationalInfo,
     backlogCount: educationalInfo.hasActiveBacklogs ? educationalInfo.backlogCount : 0,
-  };
-  candidate.professionalInfo = {
+  });
+  candidate.professionalInfo = mergeNonEmptyFields(candidate.professionalInfo, {
     ...professionalInfo,
     preferredRole: internship.title,
-  };
+  });
   candidate.profileCompletion = computeProfileCompletion(candidate);
   await candidate.save();
 

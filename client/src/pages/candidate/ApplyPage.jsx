@@ -25,6 +25,21 @@ const STEPS = [
   'Declaration & Consent',
 ];
 
+function getNonEmptyFields(values) {
+  return Object.fromEntries(
+    Object.entries(values || {}).filter(([, value]) => {
+      if (value === undefined || value === null) return false;
+      if (typeof value === 'string' && !value.trim()) return false;
+      if (Array.isArray(value) && value.length === 0) return false;
+      return true;
+    })
+  );
+}
+
+function mergeSavedFields(current, saved) {
+  return { ...current, ...getNonEmptyFields(saved) };
+}
+
 export function ApplyPage() {
   const { user } = useAuth();
   const { activeDrive, internships, terms, loading: configLoading } = usePublicConfig();
@@ -34,6 +49,7 @@ export function ApplyPage() {
   const [step, setStep] = useState(0);
   const [loadingProfile, setLoadingProfile] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [savingStep, setSavingStep] = useState(false);
   const [uploadingDocs, setUploadingDocs] = useState(false);
   const [error, setError] = useState('');
   const [uploadSuccess, setUploadSuccess] = useState('');
@@ -111,18 +127,19 @@ export function ApplyPage() {
         const c = res.data?.data?.candidate;
         if (mounted && c) {
           if (c.personalInfo) {
-            setPersonalInfo((prev) => ({
-              ...prev,
-              ...c.personalInfo,
-              fullName: c.personalInfo.fullName || user?.name || '',
-              email: user?.email || c.personalInfo.email || '',
-            }));
+            setPersonalInfo((prev) =>
+              mergeSavedFields(prev, {
+                ...c.personalInfo,
+                fullName: c.personalInfo.fullName || user?.name || '',
+                email: user?.email || c.personalInfo.email || '',
+              })
+            );
           }
-          if (c.educationalInfo && c.educationalInfo.collegeName) {
-            setEducationalInfo((prev) => ({ ...prev, ...c.educationalInfo }));
+          if (c.educationalInfo) {
+            setEducationalInfo((prev) => mergeSavedFields(prev, c.educationalInfo));
           }
           if (c.professionalInfo) {
-            setProfessionalInfo((prev) => ({ ...prev, ...c.professionalInfo }));
+            setProfessionalInfo((prev) => mergeSavedFields(prev, c.professionalInfo));
             if (Array.isArray(c.professionalInfo.skills) && c.professionalInfo.skills.length) {
               setSkillsInput(c.professionalInfo.skills.join(', '));
             }
@@ -131,18 +148,8 @@ export function ApplyPage() {
             setDocuments(c.documents);
           }
         }
-        const applicationRes = await api.get('/applications/me');
-        const applications = applicationRes.data?.data?.applications || [];
-        if (mounted) {
-          const existing = applications.find(
-            (application) =>
-              application.internship?._id === internshipId ||
-              application.internship?.toString() === internshipId
-          );
-          if (existing) setExistingApplication(existing);
-        }
-      } catch {
-        // Profile and existing-application loading failures are handled by the page state.
+      } catch (err) {
+        if (mounted) setError(getApiErrorMessage(err));
       } finally {
         if (mounted) setLoadingProfile(false);
       }
@@ -150,7 +157,35 @@ export function ApplyPage() {
     return () => {
       mounted = false;
     };
-  }, [user, internshipId]);
+  }, [user?.email, user?.name]);
+
+  useEffect(() => {
+    let mounted = true;
+    if (!internshipId) return () => {
+      mounted = false;
+    };
+
+    api
+      .get('/applications/me')
+      .then((res) => {
+        const applications = res.data?.data?.applications || [];
+        if (mounted) {
+          const existing = applications.find(
+            (application) =>
+              application.internship?._id === internshipId ||
+              application.internship?.toString() === internshipId
+          );
+          setExistingApplication(existing || null);
+        }
+      })
+      .catch((err) => {
+        if (mounted) setError(getApiErrorMessage(err));
+      });
+
+    return () => {
+      mounted = false;
+    };
+  }, [internshipId]);
 
   if (configLoading || loadingProfile) {
     return <PageLoader label="Preparing application form..." />;
@@ -233,13 +268,70 @@ export function ApplyPage() {
       const res = await api.post('/applications/upload-documents', formData, {
         headers: { 'Content-Type': 'multipart/form-data' },
       });
-      setDocuments(res.data?.data?.documents);
+      const savedDocuments = res.data?.data?.documents;
+      if (!savedDocuments) throw new Error('Document upload response did not confirm saved documents.');
+      setDocuments(savedDocuments);
       setUploadSuccess('Documents verified and securely stored.');
     } catch (err) {
       setError(getApiErrorMessage(err));
     } finally {
       setUploadingDocs(false);
     }
+  };
+
+  const handleContinue = async () => {
+    if (!validateCurrentStep()) return;
+
+    if (step <= 2) {
+      let profileUpdate;
+      if (step === 0) {
+        profileUpdate = { personalInfo: personalInfo };
+      } else if (step === 1) {
+        profileUpdate = {
+          educationalInfo: {
+            ...educationalInfo,
+            graduationYear: Number(educationalInfo.graduationYear),
+            class10Percentage: Number(educationalInfo.class10Percentage),
+            class12Percentage: Number(educationalInfo.class12Percentage),
+            backlogCount: educationalInfo.hasActiveBacklogs
+              ? Number(educationalInfo.backlogCount || 0)
+              : 0,
+          },
+        };
+      } else {
+        profileUpdate = {
+          professionalInfo: {
+            ...professionalInfo,
+            preferredRole: selectedInternship?.title || '',
+            skills: skillsInput
+              .split(',')
+              .map((skill) => skill.trim())
+              .filter(Boolean),
+          },
+        };
+      }
+
+      const section = Object.keys(profileUpdate)[0];
+      profileUpdate[section] = getNonEmptyFields(profileUpdate[section]);
+
+      setSavingStep(true);
+      setError('');
+      try {
+        const res = await api.put('/candidate/profile', profileUpdate);
+        if (!res.data?.data?.candidate) {
+          throw new Error('Profile save response did not confirm saved details.');
+        }
+        setStep((currentStep) => currentStep + 1);
+      } catch (err) {
+        setError(getApiErrorMessage(err));
+      } finally {
+        setSavingStep(false);
+      }
+      return;
+    }
+
+    setError('');
+    setStep((currentStep) => currentStep + 1);
   };
 
   const handleSubmitApplication = async (e) => {
@@ -284,6 +376,9 @@ export function ApplyPage() {
       });
 
       const createdApp = res.data?.data?.application;
+      if (!createdApp?.applicationId) {
+        throw new Error('Application response did not confirm a saved application.');
+      }
       navigate(`/applications/${createdApp.applicationId}/confirmation`, {
         state: { application: createdApp },
       });
@@ -300,6 +395,11 @@ export function ApplyPage() {
         <div className="text-xs font-semibold uppercase tracking-wider text-[#315EAA]">
           {activeDrive?.name || 'Jalify Internship Application'}
         </div>
+        <p className="text-sm text-[#687385]">
+          Personal, education, and professional details are saved when you continue from each step.
+          Documents are saved only after a successful upload. Consent and fee-waiver details are
+          submitted with your application.
+        </p>
         <h1 className="text-2xl font-bold text-[#171A21]">Internship Application Form</h1>
         <p className="text-sm text-[#687385]">
           Duration: {terms.duration} &middot; Mode: {terms.workMode} &middot; {terms.stipendDisclosure} &middot; Assessment Fee: ₹{feeINR} (waiver available)
@@ -843,9 +943,8 @@ export function ApplyPage() {
               {step < STEPS.length - 1 ? (
                 <Button
                   type="button"
-                  onClick={() => {
-                    if (validateCurrentStep()) setStep((s) => s + 1);
-                  }}
+                  loading={savingStep}
+                  onClick={handleContinue}
                 >
                   Save &amp; Continue
                   <ArrowRight className="h-4 w-4" />

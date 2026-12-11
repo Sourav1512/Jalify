@@ -10,22 +10,39 @@ dotenv.config({ path: path.join(serverRoot, '.env') });
 
 const nodeEnv = process.env.NODE_ENV || 'development';
 
+export function normalizeOrigin(value) {
+  try {
+    const url = new URL(String(value).trim());
+    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return '';
+    return url.origin;
+  } catch {
+    return '';
+  }
+}
+
+const configuredOrigins = (
+  process.env.CLIENT_URLS ||
+  process.env.ALLOWED_ORIGINS ||
+  process.env.CLIENT_URL ||
+  'http://localhost:5173'
+)
+  .split(',')
+  .map(normalizeOrigin)
+  .filter(Boolean);
+
 export const env = {
   nodeEnv,
   port: Number(process.env.PORT || 5000),
   clientUrl: process.env.CLIENT_URL || 'http://localhost:5173',
-  allowedOrigins: (process.env.CLIENT_URLS || process.env.ALLOWED_ORIGINS || process.env.CLIENT_URL || 'http://localhost:5173')
-    .split(',')
-    .map((origin) => origin.trim())
-    .filter(Boolean),
+  allowedOrigins: [...new Set(['https://jalify.vercel.app', ...configuredOrigins])],
   mongodbUri: process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/jalify',
   useInMemoryDb: process.env.USE_IN_MEMORY_DB === 'true',
 
   jwtSecret: process.env.JWT_SECRET?.trim() || (nodeEnv === 'production' ? '' : randomBytes(32).toString('hex')),
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || '7d',
   cookieName: process.env.COOKIE_NAME || 'jalify_token',
-  cookieSecure: process.env.COOKIE_SECURE === 'true' || process.env.NODE_ENV === 'production',
-  cookieSameSite: process.env.COOKIE_SAME_SITE || 'lax',
+  cookieSecure: nodeEnv === 'production' || process.env.COOKIE_SECURE === 'true',
+  cookieSameSite: nodeEnv === 'production' ? 'lax' : process.env.COOKIE_SAME_SITE || 'lax',
 
   smtpHost: process.env.SMTP_HOST?.trim() || '',
   smtpPort: Number(process.env.SMTP_PORT || 0),

@@ -99,7 +99,7 @@ Copy `.env.example` to `server/.env` and fill in your credentials:
 - `MONGODB_URI`: MongoDB connection string (or `USE_IN_MEMORY_DB=true` for temporary local evaluation)
 - `JWT_SECRET`: Long random string (32+ chars)
 - `CLIENT_URL`: Frontend origin used for CORS and verification links (`http://localhost:5173` locally)
-- `VITE_API_BASE_URL`: Set in `client/.env` for direct API access; local development can omit it and use the Vite `/api` proxy. Production Vercel builds require the Render API URL ending in `/api`.
+- `VITE_API_BASE_URL`: Optional local API override; local development can omit it and use the Vite `/api` proxy. Production uses the Vercel same-origin `/api` proxy to Render and does not require this variable.
 - `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`: Razorpay Test Mode keys (`rzp_test_...`)
 - `PAYMENT_SIMULATOR_ENABLED`: Keep `false` when using Razorpay. Set `true` only for local development/test without gateway credentials.
 - `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `EMAIL_FROM_ADDRESS`: Gmail SMTP settings; `EMAIL_FROM_NAME` optionally controls the sender display name. Delivery is simulated when SMTP is unconfigured outside production. Gmail SMTP is for personal testing only and is not production-delivery verification.

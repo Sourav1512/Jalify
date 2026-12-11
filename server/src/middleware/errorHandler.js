@@ -65,7 +65,7 @@ export function errorHandler(err, req, res, _next) {
     if (req.originalUrl.split('?')[0] === '/api/payments/webhook') {
       console.error('[Webhook Error] Processing failed.');
     } else {
-      console.error('[Unhandled Error]', err);
+      console.error('[Unhandled Error] Request failed.');
     }
   }
 

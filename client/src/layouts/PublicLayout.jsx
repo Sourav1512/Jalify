@@ -17,13 +17,19 @@ const NAV_LINKS = [
 
 export function PublicLayout() {
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [logoutError, setLogoutError] = useState('');
   const { user, logout } = useAuth();
   const { branding } = usePublicConfig();
   const navigate = useNavigate();
 
   const handleLogout = async () => {
-    await logout();
-    navigate('/');
+    setLogoutError('');
+    try {
+      await logout();
+      navigate('/');
+    } catch {
+      setLogoutError('Could not log out. Check your connection and try again.');
+    }
   };
 
   return (
@@ -143,6 +149,12 @@ export function PublicLayout() {
           </div>
         )}
       </header>
+
+      {logoutError && (
+        <p role="alert" className="mx-auto mt-4 max-w-6xl px-4 text-sm text-[#C81E1E]">
+          {logoutError}
+        </p>
+      )}
 
       <main className="flex-1">
         <Outlet />

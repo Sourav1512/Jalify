@@ -6,14 +6,23 @@ const AuthContext = createContext(null);
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [authError, setAuthError] = useState('');
 
   const refreshUser = useCallback(async () => {
+    setLoading(true);
+    setAuthError('');
     try {
       const res = await api.get('/auth/me');
-      setUser(res.data?.data?.user || null);
-      return res.data?.data?.user || null;
-    } catch {
-      setUser(null);
+      const currentUser = res.data?.data?.user;
+      if (!currentUser) throw new Error('Session response did not contain a user.');
+      setUser(currentUser);
+      return currentUser;
+    } catch (error) {
+      if (error.response?.status === 401) {
+        setUser(null);
+        return null;
+      }
+      setAuthError('Unable to verify your session. Check your connection and retry.');
       return null;
     } finally {
       setLoading(false);
@@ -27,27 +36,29 @@ export function AuthProvider({ children }) {
   const login = async (credentials) => {
     const res = await api.post('/auth/login', credentials);
     const loggedInUser = res.data?.data?.user;
+    if (!loggedInUser) throw new Error('Login response did not contain a user.');
     setUser(loggedInUser);
+    setAuthError('');
     return loggedInUser;
   };
 
   const register = async (payload) => {
     const res = await api.post('/auth/register', payload);
     const createdUser = res.data?.data?.user;
+    if (!createdUser) throw new Error('Registration response did not contain a user.');
     setUser(createdUser);
+    setAuthError('');
     return createdUser;
   };
 
   const logout = async () => {
-    try {
-      await api.post('/auth/logout');
-    } finally {
-      setUser(null);
-    }
+    await api.post('/auth/logout');
+    setUser(null);
+    setAuthError('');
   };
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, register, logout, refreshUser }}>
+    <AuthContext.Provider value={{ user, loading, authError, login, register, logout, refreshUser }}>
       {children}
     </AuthContext.Provider>
   );

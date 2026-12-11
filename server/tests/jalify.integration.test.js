@@ -17,6 +17,7 @@ import { createApp } from '../src/app.js';
 import { ensureInitialSeedData } from '../src/jobs/seedData.js';
 import { hashPassword } from '../src/utils/crypto.js';
 import User from '../src/models/User.js';
+import Candidate from '../src/models/Candidate.js';
 import Internship from '../src/models/Internship.js';
 import Assessment from '../src/models/Assessment.js';
 import Application from '../src/models/Application.js';
@@ -325,10 +326,19 @@ beforeAll(async () => {
     const dupRes = await request(app)
       .post('/api/applications')
       .set('Cookie', candidateCookie)
-      .send(payload);
+      .send({
+        ...payload,
+        personalInfo: { ...payload.personalInfo, whatsappNumber: '' },
+        professionalInfo: { ...payload.professionalInfo, linkedinUrl: '' },
+      });
     expect(dupRes.status).toBe(200);
     expect(dupRes.body.data.resumed).toBe(true);
     expect(dupRes.body.data.application.applicationId).toBe(applicationIdStr);
+    const preservedCandidate = await Candidate.findById(candidateId);
+    expect(preservedCandidate.personalInfo.whatsappNumber).toBe('+919876543210');
+    expect(preservedCandidate.professionalInfo.linkedinUrl).toBe(
+      'https://linkedin.com/in/aarav-demo'
+    );
 
     // Submit a second role application with waiver request to test webhook & waiver flow
     const marketingRes = await request(app)

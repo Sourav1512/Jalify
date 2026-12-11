@@ -26,7 +26,7 @@ Review and complete every item below before moving from Test/Staging to Producti
 - [ ] For an eventual production mail setup, configure and validate `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, and `EMAIL_FROM_ADDRESS`, then verify provider policy and domain deliverability.
 - [ ] Set `STORAGE_DRIVER=s3`, `S3_BUCKET`, `S3_REGION`, `S3_ACCESS_KEY_ID`, and `S3_SECRET_ACCESS_KEY` for production.
 - [ ] Keep the S3 bucket private and use a least-privilege storage identity. Existing local uploads are not migrated automatically; plan and approve any migration separately.
-- [ ] Set Vercel `VITE_API_BASE_URL` to the Render API URL including `/api`.
+- [ ] Confirm Vercel routes `/api/:path*` to the Render backend before its SPA fallback; production does not require `VITE_API_BASE_URL`.
 
 ## 5. Legal & Compliance Review
 - [ ] Have legal counsel review `client/src/pages/LegalPage.jsx` (Privacy Policy, Terms and Conditions, Refund and Cancellation Policy) and insert official company entity details, address, and grievance contact before launch.
