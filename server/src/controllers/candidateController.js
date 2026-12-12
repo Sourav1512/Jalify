@@ -7,6 +7,17 @@ import Notification from '../models/Notification.js';
 import { AppError, asyncHandler, sendSuccess } from '../utils/errors.js';
 import { readStoredFile } from '../services/storageService.js';
 
+function sanitizeDocumentFilename(originalName) {
+  const filename = String(originalName || 'document')
+    .replace(/[^\w .-]/g, '_')
+    .replace(/^\.+/, '')
+    .trim()
+    .slice(0, 180)
+    .replace(/[. ]+$/g, '');
+
+  return filename || 'document';
+}
+
 export const getDashboard = asyncHandler(async (req, res) => {
   let candidate = await Candidate.findOne({ user: req.user._id });
   if (!candidate) {
@@ -149,7 +160,7 @@ export const downloadProtectedDocument = asyncHandler(async (req, res) => {
 
   const fileBuffer = await readStoredFile(docMeta);
   res.setHeader('Content-Type', docMeta.mimeType);
-  res.setHeader('Content-Disposition', `inline; filename="${docMeta.originalName}"`);
+  res.setHeader('Content-Disposition', `inline; filename="${sanitizeDocumentFilename(docMeta.originalName)}"`);
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Cache-Control', 'private, no-store');
   return res.send(fileBuffer);

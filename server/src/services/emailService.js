@@ -63,6 +63,9 @@ export async function sendEmail({ to, subject, text, html, preheader }) {
       host: env.smtpHost,
       port: env.smtpPort,
       secure: env.smtpSecure,
+      connectionTimeout: 8_000,
+      greetingTimeout: 8_000,
+      socketTimeout: 15_000,
       auth: {
         user: env.smtpUser,
         pass: env.smtpPass,
@@ -75,6 +78,9 @@ export async function sendEmail({ to, subject, text, html, preheader }) {
       text,
       html: wrapHtmlTemplate({ title: subject, preheader: preheader || subject, bodyHtml: html }),
     });
+    if (!Array.isArray(result.accepted) || result.accepted.length === 0) {
+      throw new Error('SMTP server did not accept the recipient.');
+    }
 
     return { delivered: true, simulated: false, messageId: result.messageId };
   } catch {

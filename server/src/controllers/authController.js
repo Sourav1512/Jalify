@@ -57,7 +57,13 @@ export const register = asyncHandler(async (req, res) => {
 
   const verifyUrl = `${env.clientUrl}/verify-email?token=${rawVerificationToken}`;
   const tpl = emailTemplates.registrationVerification({ name: user.name, verifyUrl });
-  await sendEmail({ to: user.email, ...tpl });
+  let verificationEmailSent = false;
+  try {
+    const delivery = await sendEmail({ to: user.email, ...tpl });
+    verificationEmailSent = delivery.delivered && !delivery.simulated;
+  } catch (error) {
+    if (error?.code !== 'EMAIL_DELIVERY_FAILED') throw error;
+  }
 
   await createNotification({
     userId: user._id,
@@ -81,9 +87,12 @@ export const register = asyncHandler(async (req, res) => {
 
   return sendSuccess(res, {
     statusCode: 201,
-    message: 'Registration successful. Please verify your email address.',
+    message: verificationEmailSent
+      ? 'Registration successful. Please verify your email address.'
+      : 'Your account was created, but the verification email could not be delivered. Please log in and use Resend Verification Email to try again.',
     data: {
       user: user.toSafeJSON(),
+      verificationEmailSent,
       ...(env.nodeEnv === 'test' ? { verificationToken: rawVerificationToken } : {}),
     },
   });
@@ -140,21 +149,25 @@ export const getMe = asyncHandler(async (req, res) => {
 
 export const verifyEmail = asyncHandler(async (req, res) => {
   const { token } = req.body;
-  const tokenHash = sha256(token);
-
-  const user = await User.findOne({
-    emailVerificationTokenHash: tokenHash,
-    emailVerificationExpires: { $gt: new Date() },
-  }).select('+emailVerificationTokenHash +emailVerificationExpires');
+  const user = await User.findOneAndUpdate(
+    {
+      emailVerificationTokenHash: sha256(token),
+      emailVerificationExpires: { $gt: new Date() },
+      isEmailVerified: false,
+    },
+    {
+      $set: { isEmailVerified: true },
+      $unset: {
+        emailVerificationTokenHash: 1,
+        emailVerificationExpires: 1,
+      },
+    },
+    { returnDocument: 'after' }
+  );
 
   if (!user) {
     throw new AppError('Verification link is invalid or has expired.', 400, 'INVALID_VERIFICATION_TOKEN');
   }
-
-  user.isEmailVerified = true;
-  user.emailVerificationTokenHash = undefined;
-  user.emailVerificationExpires = undefined;
-  await user.save();
 
   return sendSuccess(res, {
     message: 'Email verified successfully.',
@@ -164,24 +177,78 @@ export const verifyEmail = asyncHandler(async (req, res) => {
 
 export const resendVerification = asyncHandler(async (req, res) => {
   if (req.user.isEmailVerified) {
-    return sendSuccess(res, { message: 'Your email address is already verified.' });
+    return sendSuccess(res, {
+      message: 'Your email address is already verified.',
+      data: { isEmailVerified: true },
+    });
   }
 
   const rawToken = generateRandomToken(24);
   const user = await User.findById(req.user._id).select(
     '+emailVerificationTokenHash +emailVerificationExpires'
   );
-  user.emailVerificationTokenHash = sha256(rawToken);
-  user.emailVerificationExpires = new Date(Date.now() + 24 * 60 * 60 * 1000);
-  await user.save();
+  if (!user) {
+    throw new AppError('Authentication required. Please log in.', 401, 'UNAUTHORIZED');
+  }
 
   const verifyUrl = `${env.clientUrl}/verify-email?token=${rawToken}`;
   const tpl = emailTemplates.registrationVerification({ name: user.name, verifyUrl });
-  await sendEmail({ to: user.email, ...tpl });
+  let delivery;
+  try {
+    delivery = await sendEmail({ to: user.email, ...tpl });
+  } catch (error) {
+    if (error?.code !== 'EMAIL_DELIVERY_FAILED') throw error;
+    throw new AppError('Verification email could not be sent. Please try again later.', 503, 'EMAIL_DELIVERY_FAILED');
+  }
+  if (!delivery.delivered || delivery.simulated) {
+    throw new AppError('Verification email could not be sent. Please try again later.', 503, 'EMAIL_DELIVERY_FAILED');
+  }
+
+  const previousTokenFilter = {
+    _id: user._id,
+    isEmailVerified: false,
+  };
+  if (user.emailVerificationTokenHash === undefined) {
+    previousTokenFilter.emailVerificationTokenHash = { $exists: false };
+  } else {
+    previousTokenFilter.emailVerificationTokenHash = user.emailVerificationTokenHash;
+  }
+  if (user.emailVerificationExpires === undefined) {
+    previousTokenFilter.emailVerificationExpires = { $exists: false };
+  } else {
+    previousTokenFilter.emailVerificationExpires = user.emailVerificationExpires;
+  }
+
+  const updatedUser = await User.findOneAndUpdate(
+    previousTokenFilter,
+    {
+      $set: {
+        emailVerificationTokenHash: sha256(rawToken),
+        emailVerificationExpires: new Date(Date.now() + 24 * 60 * 60 * 1000),
+      },
+    },
+    { returnDocument: 'after' }
+  );
+  if (!updatedUser) {
+    const latestUser = await User.findById(user._id);
+    if (latestUser?.isEmailVerified) {
+      return sendSuccess(res, {
+        message: 'Your email address is already verified.',
+        data: { isEmailVerified: true },
+      });
+    }
+    throw new AppError(
+      'A verification link changed while the email was being sent. Please use the latest email or try again.',
+      409,
+      'VERIFICATION_TOKEN_CHANGED'
+    );
+  }
 
   return sendSuccess(res, {
     message: 'Verification email has been resent.',
-    ...(env.nodeEnv === 'test' ? { data: { verificationToken: rawToken } } : {}),
+    ...(env.nodeEnv === 'test'
+      ? { data: { verificationToken: rawToken, simulated: delivery.simulated } }
+      : {}),
   });
 });
 

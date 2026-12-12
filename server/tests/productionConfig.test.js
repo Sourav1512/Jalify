@@ -160,7 +160,10 @@ describe('production email delivery', () => {
 
   it('sends email through Gmail SMTP and preserves the response shape', async () => {
     Object.assign(env, productionConfig);
-    mocks.smtpSendMail.mockResolvedValue({ messageId: 'smtp-message-id' });
+    mocks.smtpSendMail.mockResolvedValue({
+      messageId: 'smtp-message-id',
+      accepted: ['candidate@example.test'],
+    });
 
     await expect(verifyEmailTransport()).resolves.toBeUndefined();
     expect(mocks.createTransport).not.toHaveBeenCalled();
@@ -180,6 +183,9 @@ describe('production email delivery', () => {
       host: productionConfig.smtpHost,
       port: productionConfig.smtpPort,
       secure: productionConfig.smtpSecure,
+      connectionTimeout: 8000,
+      greetingTimeout: 8000,
+      socketTimeout: 15000,
       auth: {
         user: productionConfig.smtpUser,
         pass: productionConfig.smtpPass,
@@ -193,6 +199,27 @@ describe('production email delivery', () => {
       html: expect.stringContaining('<!doctype html>'),
     });
     expect(mocks.smtpSendMail.mock.calls[0][0].html).toContain('<p>Verification</p>');
+  });
+
+  it('treats a successful SMTP call with no accepted recipients as delivery failure', async () => {
+    Object.assign(env, productionConfig);
+    mocks.smtpSendMail.mockResolvedValue({
+      messageId: 'smtp-message-id',
+      accepted: [],
+      rejected: ['candidate@example.test'],
+    });
+
+    await expect(
+      sendEmail({
+        to: 'candidate@example.test',
+        subject: 'Verification',
+        text: 'Verification instructions',
+        html: '<p>Verification</p>',
+      })
+    ).rejects.toMatchObject({
+      code: 'EMAIL_DELIVERY_FAILED',
+      message: 'Email delivery is temporarily unavailable.',
+    });
   });
 
   it('returns a sanitized error when configured SMTP delivery fails', async () => {

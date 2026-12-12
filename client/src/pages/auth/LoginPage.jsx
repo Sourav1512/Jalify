@@ -32,6 +32,10 @@ export function LoginPage() {
     setServerError('');
     try {
       const loggedIn = await login(values);
+      if (loggedIn.role === 'candidate' && !loggedIn.isEmailVerified) {
+        navigate('/verify-email', { replace: true });
+        return;
+      }
       const from = location.state?.from?.pathname;
       if (from && from !== '/login') {
         navigate(from, { replace: true });
@@ -58,6 +62,9 @@ export function LoginPage() {
 
         <Card>
           <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
+            {location.state?.verificationSuccess && (
+              <Alert variant="success">{location.state.verificationSuccess}</Alert>
+            )}
             {serverError && <Alert variant="error">{serverError}</Alert>}
 
             <Input

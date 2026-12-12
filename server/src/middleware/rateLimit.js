@@ -29,6 +29,20 @@ export const authLimiter = rateLimit({
   },
 });
 
+export const verificationResendLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 1,
+  keyGenerator: (req) => req.user?._id?.toString() || 'unauthenticated',
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: skipInTest,
+  message: {
+    success: false,
+    code: 'VERIFICATION_RESEND_RATE_LIMITED',
+    message: 'Please wait one minute before requesting another verification email.',
+  },
+});
+
 export const assessmentLimiter = rateLimit({
   windowMs: 5 * 60 * 1000,
   max: 300,

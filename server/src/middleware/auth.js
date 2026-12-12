@@ -89,3 +89,11 @@ export function requireEmailVerified(req, res, next) {
   }
   return next();
 }
+
+export function requireCandidateEmailVerified(req, res, next) {
+  if (!req.user) {
+    return next(new AppError('Authentication required.', 401, 'UNAUTHORIZED'));
+  }
+  if (req.user.role !== 'candidate') return next();
+  return requireEmailVerified(req, res, next);
+}

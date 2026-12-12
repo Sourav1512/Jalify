@@ -160,4 +160,59 @@ describe('authentication session handling', () => {
 
     expect(await screen.findByText('Login page')).toBeInTheDocument();
   });
+
+  it('redirects unverified candidates to verification but lets admins access admin routes', async () => {
+    const unverifiedCandidate = {
+      id: 'candidate-3',
+      name: 'Unverified',
+      role: 'candidate',
+      isEmailVerified: false,
+    };
+    mocks.get.mockResolvedValue({ data: { data: { user: unverifiedCandidate } } });
+
+    const { unmount } = render(
+      <AuthProvider>
+        <MemoryRouter initialEntries={['/candidate']}>
+          <Routes>
+            <Route path="/candidate" element={<ProtectedRoute roles={['candidate']} />}>
+              <Route index element={<p>Candidate dashboard</p>} />
+            </Route>
+            <Route path="/verify-email" element={<p>Verification page</p>} />
+          </Routes>
+        </MemoryRouter>
+      </AuthProvider>
+    );
+
+    expect(await screen.findByText('Verification page')).toBeInTheDocument();
+    expect(screen.queryByText('Candidate dashboard')).not.toBeInTheDocument();
+    unmount();
+
+    mocks.get.mockResolvedValue({
+      data: {
+        data: {
+          user: {
+            id: 'admin-1',
+            name: 'Admin',
+            role: 'admin',
+            isEmailVerified: false,
+          },
+        },
+      },
+    });
+
+    render(
+      <AuthProvider>
+        <MemoryRouter initialEntries={['/admin']}>
+          <Routes>
+            <Route path="/admin" element={<ProtectedRoute roles={['admin']} />}>
+              <Route index element={<p>Admin dashboard</p>} />
+            </Route>
+            <Route path="/verify-email" element={<p>Verification page</p>} />
+          </Routes>
+        </MemoryRouter>
+      </AuthProvider>
+    );
+
+    expect(await screen.findByText('Admin dashboard')).toBeInTheDocument();
+  });
 });

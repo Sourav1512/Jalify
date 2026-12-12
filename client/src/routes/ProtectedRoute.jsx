@@ -30,6 +30,14 @@ export function ProtectedRoute({ roles = [] }) {
     return <Navigate to={user.role === 'admin' ? '/admin' : '/dashboard'} replace />;
   }
 
+  if (
+    roles.includes('candidate') &&
+    user.role === 'candidate' &&
+    !user.isEmailVerified
+  ) {
+    return <Navigate to="/verify-email" replace />;
+  }
+
   return <Outlet />;
 }
 

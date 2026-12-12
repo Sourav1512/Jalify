@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import request from 'supertest';
 import ExcelJS from 'exceljs';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import os from 'node:os';
 import mongoose from 'mongoose';
 
@@ -34,9 +34,21 @@ const mockRazorpayClient = vi.hoisted(() => ({
   },
   payments: { fetch: vi.fn() },
 }));
+const mockEmailDelivery = vi.hoisted(() => ({
+  sendEmail: vi.fn(async () => ({
+    delivered: true,
+    simulated: false,
+    messageId: 'test-email-message',
+  })),
+}));
 
 vi.mock('../src/services/razorpayClient.js', () => ({
   getRazorpayClient: () => (mockRazorpayClient.enabled ? mockRazorpayClient : null),
+}));
+
+vi.mock('../src/services/emailService.js', async (importOriginal) => ({
+  ...(await importOriginal()),
+  sendEmail: mockEmailDelivery.sendEmail,
 }));
 
 let app;
@@ -111,8 +123,16 @@ beforeAll(async () => {
     email: 'admin@jalify.example',
     passwordHash: adminPasswordHash,
     role: 'admin',
-    isEmailVerified: true,
+    isEmailVerified: false,
   });
+
+    afterEach(() => {
+      mockEmailDelivery.sendEmail.mockReset().mockResolvedValue({
+        delivered: true,
+        simulated: false,
+        messageId: 'test-email-message',
+      });
+    });
 
   const internships = await Internship.find().sort({ displayOrder: 1 });
   webInternId = internships.find(
@@ -135,6 +155,130 @@ beforeAll(async () => {
       database: { status: 'connected' },
     });
     expect(Number.isNaN(Date.parse(res.body.timestamp))).toBe(false);
+  });
+
+  it('keeps a registered account usable and explains when its verification email fails', async () => {
+    mockEmailDelivery.sendEmail.mockRejectedValueOnce(
+      Object.assign(new Error('SMTP transport failure'), { code: 'EMAIL_DELIVERY_FAILED' })
+    );
+
+    const res = await request(app).post('/api/auth/register').send({
+      name: 'Email Failure Candidate',
+      email: 'registration-email-failure@example.com',
+      password: 'Password123',
+    });
+
+    expect(res.status).toBe(201);
+    expect(res.body.message).toMatch(/account was created/i);
+    expect(res.body.message).toMatch(/could not be delivered/i);
+    expect(res.body.message).toMatch(/Resend Verification Email/i);
+    expect(res.body.data.verificationEmailSent).toBe(false);
+
+    const user = await User.findOne({ email: 'registration-email-failure@example.com' }).select(
+      '+emailVerificationTokenHash +emailVerificationExpires'
+    );
+    expect(user).not.toBeNull();
+    expect(user.emailVerificationTokenHash).toBe(
+      crypto.createHash('sha256').update(res.body.data.verificationToken).digest('hex')
+    );
+    expect(user.emailVerificationTokenHash).not.toBe(res.body.data.verificationToken);
+    expect(await Candidate.findOne({ user: user._id })).not.toBeNull();
+
+    const retryRes = await request(app)
+      .post('/api/auth/resend-verification')
+      .set('Cookie', extractCookie(res));
+    expect(retryRes.status).toBe(200);
+    expect(retryRes.body.message).toBe('Verification email has been resent.');
+  });
+
+  it('preserves the previous working verification token when resend delivery fails', async () => {
+    const registerRes = await request(app).post('/api/auth/register').send({
+      name: 'Resend Failure Candidate',
+      email: 'resend-email-failure@example.com',
+      password: 'Password123',
+    });
+    const oldToken = registerRes.body.data.verificationToken;
+    const oldTokenHash = crypto.createHash('sha256').update(oldToken).digest('hex');
+    const oldUser = await User.findOne({ email: 'resend-email-failure@example.com' }).select(
+      '+emailVerificationTokenHash +emailVerificationExpires'
+    );
+    const oldExpiry = oldUser.emailVerificationExpires;
+
+    mockEmailDelivery.sendEmail.mockRejectedValueOnce(
+      Object.assign(new Error('SMTP transport failure'), { code: 'EMAIL_DELIVERY_FAILED' })
+    );
+    const failedResend = await request(app)
+      .post('/api/auth/resend-verification')
+      .set('Cookie', extractCookie(registerRes));
+
+    expect(failedResend.status).toBe(503);
+    expect(failedResend.body.code).toBe('EMAIL_DELIVERY_FAILED');
+    const userAfterFailure = await User.findById(oldUser._id).select(
+      '+emailVerificationTokenHash +emailVerificationExpires'
+    );
+    expect(userAfterFailure.emailVerificationTokenHash).toBe(oldTokenHash);
+    expect(userAfterFailure.emailVerificationExpires.getTime()).toBe(oldExpiry.getTime());
+
+    const oldLinkRes = await request(app)
+      .post('/api/auth/verify-email')
+      .send({ token: oldToken });
+    expect(oldLinkRes.status).toBe(200);
+    expect(oldLinkRes.body.data.user.isEmailVerified).toBe(true);
+  });
+
+  it('does not let concurrent resend completions overwrite the first committed token', async () => {
+    const registerRes = await request(app).post('/api/auth/register').send({
+      name: 'Concurrent Resend Candidate',
+      email: 'concurrent-resend@example.com',
+      password: 'Password123',
+    });
+    let notifyFirstSendStarted;
+    let finishFirstSend;
+    const firstSendStarted = new Promise((resolve) => {
+      notifyFirstSendStarted = resolve;
+    });
+    const waitForFirstSend = new Promise((resolve) => {
+      finishFirstSend = resolve;
+    });
+    mockEmailDelivery.sendEmail
+      .mockImplementationOnce(async () => {
+        notifyFirstSendStarted();
+        await waitForFirstSend;
+        return { delivered: true, simulated: false, messageId: 'first-resend' };
+      })
+      .mockResolvedValueOnce({
+        delivered: true,
+        simulated: false,
+        messageId: 'second-resend',
+      });
+
+    const firstRequest = request(app)
+      .post('/api/auth/resend-verification')
+      .set('Cookie', extractCookie(registerRes))
+      .then((response) => response);
+    await firstSendStarted;
+
+    const secondResend = await request(app)
+      .post('/api/auth/resend-verification')
+      .set('Cookie', extractCookie(registerRes));
+    expect(secondResend.status).toBe(200);
+    const committedToken = secondResend.body.data.verificationToken;
+
+    finishFirstSend();
+    const firstResend = await firstRequest;
+    expect(firstResend.status).toBe(409);
+    expect(firstResend.body.code).toBe('VERIFICATION_TOKEN_CHANGED');
+
+    const user = await User.findOne({ email: 'concurrent-resend@example.com' }).select(
+      '+emailVerificationTokenHash'
+    );
+    expect(user.emailVerificationTokenHash).toBe(
+      crypto.createHash('sha256').update(committedToken).digest('hex')
+    );
+    const verifyRes = await request(app)
+      .post('/api/auth/verify-email')
+      .send({ token: committedToken });
+    expect(verifyRes.status).toBe(200);
   });
 
   afterAll(async () => {
@@ -173,12 +317,106 @@ beforeAll(async () => {
     candidateCookie = extractCookie(res);
     expect(candidateCookie).toContain('jalify_token=');
 
-    // Verify email with issued test token
-    const verifyRes = await request(app)
+    const unverifiedLogin = await request(app).post('/api/auth/login').send({
+      email: 'aarav@example.com',
+      password: 'Password123',
+    });
+    expect(unverifiedLogin.status).toBe(200);
+    expect(unverifiedLogin.body.data.user.isEmailVerified).toBe(false);
+    candidateCookie = extractCookie(unverifiedLogin);
+
+    const blockedDashboard = await request(app)
+      .get('/api/candidate/dashboard')
+      .set('Cookie', candidateCookie);
+    expect(blockedDashboard.status).toBe(403);
+    expect(blockedDashboard.body.code).toBe('EMAIL_NOT_VERIFIED');
+    const blockedProfile = await request(app)
+      .get('/api/candidate/profile')
+      .set('Cookie', candidateCookie);
+    expect(blockedProfile.status).toBe(403);
+    const blockedDocumentDownload = await request(app)
+      .get('/api/candidate/documents/unverified/unverified')
+      .set('Cookie', candidateCookie);
+    expect(blockedDocumentDownload.status).toBe(403);
+    const blockedApplications = await request(app)
+      .get('/api/applications/me')
+      .set('Cookie', candidateCookie);
+    expect(blockedApplications.status).toBe(403);
+    const blockedUpload = await request(app)
+      .post('/api/applications/upload-documents')
+      .set('Cookie', candidateCookie);
+    expect(blockedUpload.status).toBe(403);
+    const blockedAssessment = await request(app)
+      .post('/api/assessments/start')
+      .set('Cookie', candidateCookie)
+      .send({});
+    expect(blockedAssessment.status).toBe(403);
+    const blockedPayments = await request(app)
+      .get('/api/payments/me')
+      .set('Cookie', candidateCookie);
+    expect(blockedPayments.status).toBe(403);
+
+    const resendRes = await request(app)
+      .post('/api/auth/resend-verification')
+      .set('Cookie', candidateCookie);
+    expect(resendRes.status).toBe(200);
+    expect(resendRes.body).toMatchObject({
+      success: true,
+      message: 'Verification email has been resent.',
+      data: { simulated: false },
+    });
+
+    const invalidVerifyRes = await request(app)
       .post('/api/auth/verify-email')
       .send({ token: res.body.data.verificationToken });
+    expect(invalidVerifyRes.status).toBe(400);
+    expect(invalidVerifyRes.body.code).toBe('INVALID_VERIFICATION_TOKEN');
+
+    const verificationUser = await User.findById(res.body.data.user.id).select(
+      '+emailVerificationTokenHash +emailVerificationExpires'
+    );
+    const verificationToken = resendRes.body.data.verificationToken;
+    verificationUser.emailVerificationExpires = new Date(Date.now() - 1000);
+    await verificationUser.save();
+    const expiredVerifyRes = await request(app)
+      .post('/api/auth/verify-email')
+      .send({ token: verificationToken });
+    expect(expiredVerifyRes.status).toBe(400);
+    expect(expiredVerifyRes.body.code).toBe('INVALID_VERIFICATION_TOKEN');
+
+    verificationUser.emailVerificationExpires = new Date(Date.now() + 60 * 60 * 1000);
+    await verificationUser.save();
+    const verifyRes = await request(app)
+      .post('/api/auth/verify-email')
+      .send({ token: verificationToken });
     expect(verifyRes.status).toBe(200);
     expect(verifyRes.body.data.user.isEmailVerified).toBe(true);
+    const verifiedUser = await User.findById(res.body.data.user.id).select(
+      '+emailVerificationTokenHash +emailVerificationExpires'
+    );
+    expect(verifiedUser.isEmailVerified).toBe(true);
+    expect(verifiedUser.emailVerificationTokenHash).toBeUndefined();
+    expect(verifiedUser.emailVerificationExpires).toBeUndefined();
+
+    const usedTokenRes = await request(app)
+      .post('/api/auth/verify-email')
+      .send({ token: verificationToken });
+    expect(usedTokenRes.status).toBe(400);
+    expect(usedTokenRes.body.code).toBe('INVALID_VERIFICATION_TOKEN');
+
+    const verifiedProfile = await request(app)
+      .get('/api/candidate/profile')
+      .set('Cookie', candidateCookie);
+    expect(verifiedProfile.status).toBe(200);
+    const verifiedDashboard = await request(app)
+      .get('/api/candidate/dashboard')
+      .set('Cookie', candidateCookie);
+    expect(verifiedDashboard.status).toBe(200);
+    const alreadyVerifiedResend = await request(app)
+      .post('/api/auth/resend-verification')
+      .set('Cookie', candidateCookie);
+    expect(alreadyVerifiedResend.status).toBe(200);
+    expect(alreadyVerifiedResend.body.data.isEmailVerified).toBe(true);
   });
 
   it('2. Prevents duplicate account registration with same email', async () => {
@@ -203,6 +441,7 @@ beforeAll(async () => {
       password: 'Password123',
     });
     expect(okRes.status).toBe(200);
+    expect(okRes.body.data.user.isEmailVerified).toBe(true);
     candidateCookie = extractCookie(okRes);
 
     // Register second candidate for cross-user authorization tests
@@ -213,6 +452,10 @@ beforeAll(async () => {
     });
     expect(c2Res.status).toBe(201);
     candidate2Cookie = extractCookie(c2Res);
+    const c2Verification = await request(app)
+      .post('/api/auth/verify-email')
+      .send({ token: c2Res.body.data.verificationToken });
+    expect(c2Verification.status).toBe(200);
   });
 
   it('5. Validates resume PDF upload magic bytes and rejects non-PDFs', async () => {
@@ -243,6 +486,55 @@ beforeAll(async () => {
       .get('/api/candidate/profile')
       .set('Cookie', candidateCookie);
     candidateId = profileRes.body.data.candidate._id;
+  });
+
+  it('allows a candidate to download their own stored document with security headers', async () => {
+    const res = await request(app)
+      .get(`/api/candidate/documents/${candidateId}/${candidateResumeDocId}`)
+      .set('Cookie', candidateCookie);
+
+    expect(res.status).toBe(200);
+    expect(res.headers['content-type']).toContain('application/pdf');
+    expect(res.headers['content-disposition']).toBe('inline; filename="aarav-resume.pdf"');
+    expect(res.headers['x-content-type-options']).toBe('nosniff');
+    expect(res.headers['cache-control']).toBe('private, no-store');
+    expect(res.body).toEqual(PDF_BUFFER);
+  });
+
+  it('returns not found for missing candidate or document records', async () => {
+    const missingCandidate = await request(app)
+      .get(`/api/candidate/documents/${new mongoose.Types.ObjectId()}/missing-document`)
+      .set('Cookie', candidateCookie);
+    expect(missingCandidate.status).toBe(404);
+    expect(missingCandidate.body.code).toBe('CANDIDATE_NOT_FOUND');
+
+    const missingDocument = await request(app)
+      .get(`/api/candidate/documents/${candidateId}/missing-document`)
+      .set('Cookie', candidateCookie);
+    expect(missingDocument.status).toBe(404);
+    expect(missingDocument.body.code).toBe('DOCUMENT_NOT_FOUND');
+  });
+
+  it('sanitizes unsafe stored filenames before setting Content-Disposition', async () => {
+    const candidate = await Candidate.findById(candidateId);
+    const originalName = candidate.documents.resume.originalName;
+    candidate.documents.resume.originalName = 'resume"\r\nX-Injected: yes.pdf';
+    await candidate.save();
+
+    try {
+      const res = await request(app)
+        .get(`/api/candidate/documents/${candidateId}/${candidateResumeDocId}`)
+        .set('Cookie', candidateCookie);
+
+      expect(res.status).toBe(200);
+      expect(res.headers['content-disposition']).toBe(
+        'inline; filename="resume___X-Injected_ yes.pdf"'
+      );
+      expect(res.headers['x-injected']).toBeUndefined();
+    } finally {
+      candidate.documents.resume.originalName = originalName;
+      await candidate.save();
+    }
   });
 
   it('rejects uploads that exceed the configured document size limit', async () => {
@@ -995,7 +1287,13 @@ beforeAll(async () => {
       password: 'AdminStrong123!',
     });
     expect(adminLogin.status).toBe(200);
+    expect(adminLogin.body.data.user.isEmailVerified).toBe(false);
     adminCookie = extractCookie(adminLogin);
+
+    const adminDocument = await request(app)
+      .get(`/api/candidate/documents/${candidateId}/${candidateResumeDocId}`)
+      .set('Cookie', adminCookie);
+    expect(adminDocument.status).toBe(200);
 
     const dashRes = await request(app)
       .get('/api/admin/dashboard')

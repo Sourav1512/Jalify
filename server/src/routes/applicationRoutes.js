@@ -1,18 +1,21 @@
 import { Router } from 'express';
 import * as applicationController from '../controllers/applicationController.js';
-import { authenticate, requireEmailVerified, requireRole } from '../middleware/auth.js';
+import {
+  authenticate,
+  requireCandidateEmailVerified,
+  requireRole,
+} from '../middleware/auth.js';
 import { uploadMiddleware } from '../middleware/upload.js';
 import { validateBody } from '../middleware/validate.js';
 import { applicationSubmissionSchema } from '../validators/applicationValidator.js';
 
 const router = Router();
 
-router.use(authenticate);
+router.use(authenticate, requireCandidateEmailVerified);
 
 router.post(
   '/upload-documents',
   requireRole('candidate'),
-  requireEmailVerified,
   uploadMiddleware.fields([
     { name: 'resume', maxCount: 1 },
     { name: 'certificates', maxCount: 3 },
@@ -24,7 +27,6 @@ router.post(
 router.post(
   '/',
   requireRole('candidate'),
-  requireEmailVerified,
   validateBody(applicationSubmissionSchema),
   applicationController.submitApplication
 );

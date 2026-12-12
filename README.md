@@ -15,7 +15,7 @@ Jalify is a full-stack MERN (MongoDB, Express, React, Node.js) internship recrui
 - 8-step selection workflow, FAQs, Contact Inquiry persistence, and Legal Policy pages (marked for pre-launch legal review)
 
 ### Candidate Portal & Application System
-- Secure HTTP-only cookie JWT authentication (`bcryptjs` password hashing, email verification, password reset)
+- Secure HTTP-only cookie JWT authentication (`bcryptjs` password hashing, mandatory candidate email verification before protected features, password reset)
 - 5-step application wizard with progress tracking:
   1. Personal Information
   2. Educational Information (validated against admin-configured eligible qualifications)

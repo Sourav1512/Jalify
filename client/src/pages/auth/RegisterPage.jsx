@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -30,7 +30,6 @@ const registerSchema = z
 export function RegisterPage() {
   const { register: registerAccount } = useAuth();
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
   const [serverError, setServerError] = useState('');
 
   const {
@@ -42,13 +41,20 @@ export function RegisterPage() {
   const onSubmit = async (values) => {
     setServerError('');
     try {
-      await registerAccount({
+      const registration = await registerAccount({
         name: values.name,
         email: values.email,
         password: values.password,
       });
-      const redirectTo = searchParams.get('redirect') || '/apply';
-      navigate(redirectTo, { replace: true });
+      navigate('/verify-email', {
+        replace: true,
+        state: {
+          registrationNotice: {
+            message: registration.message,
+            verificationEmailSent: registration.verificationEmailSent,
+          },
+        },
+      });
     } catch (err) {
       setServerError(getApiErrorMessage(err));
     }

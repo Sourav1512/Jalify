@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import {
   ArrowRight,
   Bell,
@@ -8,7 +8,6 @@ import {
   CreditCard,
   BookOpen,
   Calendar,
-  MailCheck,
 } from 'lucide-react';
 import { Card, CardHeader } from '../../components/ui/Card';
 import { Badge } from '../../components/ui/Badge';
@@ -42,7 +41,7 @@ export function CandidateDashboardPage() {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [verifyMsg, setVerifyMsg] = useState('');
+  const location = useLocation();
 
   const loadDashboard = async () => {
     try {
@@ -58,16 +57,6 @@ export function CandidateDashboardPage() {
   useEffect(() => {
     loadDashboard();
   }, []);
-
-  const handleResendVerification = async () => {
-    setVerifyMsg('');
-    try {
-      const res = await api.post('/auth/resend-verification');
-      setVerifyMsg(res.data?.message || 'Verification email sent.');
-    } catch (err) {
-      setVerifyMsg(getApiErrorMessage(err));
-    }
-  };
 
   const handleMarkRead = async (id) => {
     try {
@@ -86,7 +75,9 @@ export function CandidateDashboardPage() {
 
   return (
     <div className="space-y-6">
-      {/* Welcome & Email Verification */}
+      {location.state?.verificationSuccess && (
+        <Alert variant="success">{location.state.verificationSuccess}</Alert>
+      )}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-[#171A21]">Welcome back, {user?.name}</h1>
@@ -101,19 +92,6 @@ export function CandidateDashboardPage() {
           </Button>
         </Link>
       </div>
-
-      {!user?.isEmailVerified && (
-        <Alert variant="warning" title="Email Verification Pending">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <span>Please verify your email address ({user?.email}) so you receive status updates.</span>
-            <Button size="sm" variant="secondary" onClick={handleResendVerification}>
-              <MailCheck className="h-3.5 w-3.5" />
-              Resend Verification Email
-            </Button>
-          </div>
-          {verifyMsg && <div className="mt-2 text-xs font-medium">{verifyMsg}</div>}
-        </Alert>
-      )}
 
       {/* Summary Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">

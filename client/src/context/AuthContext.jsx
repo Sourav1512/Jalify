@@ -48,7 +48,10 @@ export function AuthProvider({ children }) {
     if (!createdUser) throw new Error('Registration response did not contain a user.');
     setUser(createdUser);
     setAuthError('');
-    return createdUser;
+    return {
+      message: res.data?.message,
+      verificationEmailSent: res.data?.data?.verificationEmailSent,
+    };
   };
 
   const logout = async () => {
