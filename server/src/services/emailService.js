@@ -49,8 +49,56 @@ function wrapHtmlTemplate({ title, preheader, bodyHtml }) {
 </html>`;
 }
 
+const safeSmtpErrorCodes = new Set([
+  'EAUTH',
+  'EADDRESS',
+  'ECONNECTION',
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'EDNS',
+  'EENVELOPE',
+  'EHOSTUNREACH',
+  'EMESSAGE',
+  'ENOTFOUND',
+  'EPROTOCOL',
+  'ESMTP',
+  'ESOCKET',
+  'ETIMEDOUT',
+  'ETLS',
+]);
+const safeSmtpCommands = new Set([
+  'AUTH PLAIN',
+  'AUTH LOGIN',
+  'AUTH XOAUTH2',
+  'CONN',
+  'DATA',
+  'MAIL FROM',
+  'RCPT TO',
+  'STARTTLS',
+]);
+
+function getSmtpErrorLogFields(error) {
+  return {
+    code:
+      typeof error?.code === 'string' && safeSmtpErrorCodes.has(error.code.toUpperCase())
+        ? error.code.toUpperCase()
+        : null,
+    command:
+      typeof error?.command === 'string' && safeSmtpCommands.has(error.command.toUpperCase())
+        ? error.command.toUpperCase()
+        : null,
+    responseCode:
+      Number.isInteger(error?.responseCode) &&
+      error.responseCode >= 100 &&
+      error.responseCode <= 599
+        ? error.responseCode
+        : null,
+  };
+}
+
 export async function sendEmail({ to, subject, text, html, preheader }) {
   if (env.nodeEnv === 'production' && !isEmailConfigured()) {
+    console.warn('Production SMTP configuration is incomplete; email delivery is unavailable.');
     throw new AppError('Email delivery is unavailable.', 503, 'EMAIL_DELIVERY_FAILED');
   }
 
@@ -83,7 +131,8 @@ export async function sendEmail({ to, subject, text, html, preheader }) {
     }
 
     return { delivered: true, simulated: false, messageId: result.messageId };
-  } catch {
+  } catch (error) {
+    console.error('SMTP email delivery failed', getSmtpErrorLogFields(error));
     if (env.nodeEnv === 'production') {
       throw new AppError('Email delivery is temporarily unavailable.', 503, 'EMAIL_DELIVERY_FAILED');
     }

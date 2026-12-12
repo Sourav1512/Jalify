@@ -143,6 +143,7 @@ describe('S3 document storage', () => {
 describe('production email delivery', () => {
   it('requires SMTP configuration without sending a startup test email', async () => {
     Object.assign(env, productionConfig, { smtpPass: '' });
+    const warningLog = vi.spyOn(console, 'warn');
 
     await expect(
       verifyEmailTransport()
@@ -155,6 +156,11 @@ describe('production email delivery', () => {
         html: '<p>Verification</p>',
       })
     ).rejects.toMatchObject({ code: 'EMAIL_DELIVERY_FAILED' });
+    expect(warningLog).toHaveBeenCalledWith(
+      'Production SMTP configuration is incomplete; email delivery is unavailable.'
+    );
+    expect(JSON.stringify(warningLog.mock.calls)).not.toContain('test-gmail-app-password');
+    expect(JSON.stringify(warningLog.mock.calls)).not.toContain('test@gmail.com');
     expect(mocks.createTransport).not.toHaveBeenCalled();
   });
 
@@ -224,23 +230,79 @@ describe('production email delivery', () => {
 
   it('returns a sanitized error when configured SMTP delivery fails', async () => {
     Object.assign(env, productionConfig);
-    mocks.smtpSendMail.mockRejectedValue(
-      new Error('SMTP auth failed: test-gmail-app-password Sensitive verification token')
+    const smtpError = Object.assign(
+      new Error(
+        'SMTP auth failed: test-gmail-app-password Sensitive verification token reset-token recipient@example.test'
+      ),
+      {
+        code: 'EAUTH',
+        command: 'AUTH PLAIN',
+        responseCode: 535,
+      }
     );
+    mocks.smtpSendMail.mockRejectedValue(smtpError);
     const errorLog = vi.spyOn(console, 'error');
 
     await expect(
       sendEmail({
-        to: 'candidate@example.test',
+        to: 'recipient@example.test',
         subject: 'Verification',
-        text: 'Sensitive verification token',
-        html: '<p>Verification</p>',
+        text: 'Sensitive verification token reset-token',
+        html: '<p>Verification token and reset-token</p>',
       })
     ).rejects.toMatchObject({
       code: 'EMAIL_DELIVERY_FAILED',
       message: 'Email delivery is temporarily unavailable.',
     });
-    expect(errorLog).not.toHaveBeenCalled();
+    expect(errorLog).toHaveBeenCalledTimes(1);
+    expect(errorLog).toHaveBeenCalledWith('SMTP email delivery failed', {
+      code: 'EAUTH',
+      command: 'AUTH PLAIN',
+      responseCode: 535,
+    });
+    const loggedError = JSON.stringify(errorLog.mock.calls);
+    for (const secret of [
+      productionConfig.smtpPass,
+      productionConfig.smtpUser,
+      'Sensitive verification token',
+      'reset-token',
+      'recipient@example.test',
+      smtpError.message,
+      'message body',
+    ]) {
+      expect(loggedError).not.toContain(secret);
+    }
     expect(mocks.smtpSendMail).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserves non-production delivery failure behavior while logging only safe SMTP fields', async () => {
+    Object.assign(env, productionConfig, { nodeEnv: 'test' });
+    mocks.smtpSendMail.mockRejectedValue(
+      Object.assign(new Error('Sensitive SMTP details'), {
+        code: 'EAUTH',
+        command: 'AUTH PLAIN',
+        responseCode: 535,
+      })
+    );
+    const errorLog = vi.spyOn(console, 'error');
+
+    await expect(
+      sendEmail({
+        to: 'recipient@example.test',
+        subject: 'Verification',
+        text: 'Sensitive verification token',
+        html: '<p>Verification token</p>',
+      })
+    ).resolves.toEqual({ delivered: false, error: 'Email delivery failed.' });
+    expect(errorLog).toHaveBeenCalledWith('SMTP email delivery failed', {
+      code: 'EAUTH',
+      command: 'AUTH PLAIN',
+      responseCode: 535,
+    });
+    const loggedError = JSON.stringify(errorLog.mock.calls);
+    expect(loggedError).not.toContain('test-gmail-app-password');
+    expect(loggedError).not.toContain('recipient@example.test');
+    expect(loggedError).not.toContain('Sensitive verification token');
+    expect(loggedError).not.toContain('Sensitive SMTP details');
   });
 });
